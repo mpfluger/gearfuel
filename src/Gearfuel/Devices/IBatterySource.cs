@@ -6,6 +6,9 @@ record BatteryReading(string Id, string Name, int Percent, bool Charging)
     /// <summary>The level as precisely as the device reports it, which helps the forecast notice small drops sooner.</summary>
     public double Level { get; init; } = Percent;
 
+    /// <summary>How far apart the levels the device reports are, e.g. 10 points for a controller that reports tenths.</summary>
+    public double Step { get; init; } = 1;
+
     /// <summary>
     /// The HID collection the reading came through, if any. Once it's gone, so is the device (a controller switched
     /// off, a receiver unplugged), unlike a device that's just asleep behind a receiver that's still there.

@@ -26,10 +26,13 @@ sealed partial class XboxControllers : IBatterySource
         return Task.FromResult<IReadOnlyList<BatteryReading>>(readings);
     }
 
-    /// <summary>Maps XInput's empty, low, medium and full to levels that color the rings the same way.</summary>
+    /// <summary>
+    /// Maps XInput's empty, low, medium and full to levels that color the rings the same way. Each covers up to 40
+    /// points of the battery.
+    /// </summary>
     internal static BatteryReading? Reading(int slot, byte type, byte level) =>
         type is Alkaline or NickelMetalHydride && level <= 3
-            ? new($"xinput:{slot}", slot == 0 ? "Xbox controller" : $"Xbox controller {slot + 1}", level switch { 0 => 5, 1 => 20, 2 => 60, _ => 100 }, Charging: false)
+            ? new($"xinput:{slot}", slot == 0 ? "Xbox controller" : $"Xbox controller {slot + 1}", level switch { 0 => 5, 1 => 20, 2 => 60, _ => 100 }, Charging: false) { Step = 40 }
             : null;
 
     static bool IsBluetoothXboxController(HidDevice hid) =>

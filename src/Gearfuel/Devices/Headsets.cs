@@ -9,7 +9,8 @@ sealed class Headsets : IBatterySource
 {
     static readonly TimeSpan Timeout = TimeSpan.FromSeconds(1);
 
-    internal readonly record struct Battery(int Percent, bool Charging);
+    /// <param name="Step">How far apart the levels the headset reports are.</param>
+    internal readonly record struct Battery(int Percent, bool Charging, int Step = 1);
 
     /// <summary>Writes a request and returns the first input report that answers it, or null if none does in time.</summary>
     internal delegate Task<byte[]?> Ask(byte[] request, Func<byte[], bool> answers);
@@ -37,7 +38,7 @@ sealed class Headsets : IBatterySource
             {
                 await using var stream = hid.OpenStream();
                 if (await model.ReadAsync(Asker(stream, hid)) is { } battery)
-                    readings.Add(new(hid.Path, hid.ProductName is { Length: > 0 } name ? name : model.Name, battery.Percent, battery.Charging) { Connection = hid.Path });
+                    readings.Add(new(hid.Path, hid.ProductName is { Length: > 0 } name ? name : model.Name, battery.Percent, battery.Charging) { Step = battery.Step, Connection = hid.Path });
             }
             catch (IOException e)
             {
@@ -80,7 +81,7 @@ sealed class Headsets : IBatterySource
     // A status report: the level, then 0 while the headset is off, 1 or 2 while charging.
     internal static async Task<Battery?> ArctisNova7Async(Ask ask, bool inSteps) =>
         await ask([0x00, 0xB0], r => r is [0x00, 0xB0, ..]) is [_, _, _, var level, var status and not 0, ..]
-            ? new(inSteps ? Math.Min((int)level, 4) * 25 : Math.Min((int)level, 100), status is 1 or 2)
+            ? new(inSteps ? Math.Min((int)level, 4) * 25 : Math.Min((int)level, 100), status is 1 or 2, Step: inSteps ? 25 : 1)
             : null;
 
     // The level only; 0 is taken as the headset being off, as it has no separate status.

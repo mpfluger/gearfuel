@@ -18,7 +18,7 @@ public class HeadsetsTests
 
     [Fact]
     public async Task ArctisNova7_InSteps_ScalesToPercent() =>
-        Assert.Equal(new Battery(75, Charging: false), await Headsets.ArctisNova7Async(Answering([0x00, 0xB0, 0, 3, 3]), inSteps: true));
+        Assert.Equal(new Battery(75, Charging: false, Step: 25), await Headsets.ArctisNova7Async(Answering([0x00, 0xB0, 0, 3, 3]), inSteps: true));
 
     [Fact]
     public async Task ArctisNova7_Off_IsNotListed() =>

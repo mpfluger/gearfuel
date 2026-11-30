@@ -48,6 +48,90 @@ public class ForecastTests
     }
 
     [Fact]
+    public void Floor_AllowsForAPointThatHasNearlyGone()
+    {
+        Use(_forecast, "mouse", Start, TimeSpan.FromHours(1), 81, 80);
+
+        AssertAbout(TimeSpan.FromHours(80 / 2.0), ofUse: true, _forecast.Estimate("mouse", 80, charging: false)); // under 2 points an hour
+    }
+
+    [Fact]
+    public void DeviceReportingInSteps_GetsAPace_OnlyAfterTwoSteps()
+    {
+        // A DualShock 4 reports tenths: it showed 75 when connected, and 65 a minute later.
+        _forecast.Observe("pad", 75, charging: false, Start, step: 10);
+        Pad(Start.AddMinutes(1), TimeSpan.FromHours(1), 65);
+        var floor = _forecast.Estimate("pad", 65, charging: false);
+
+        AssertAbout(TimeSpan.FromHours(65 * 1.0 / 20), ofUse: true, floor); // under two steps in an hour
+        Assert.True(floor!.Value.AtLeast);
+
+        Pad(Start.AddMinutes(62), TimeSpan.FromHours(1), 55);
+
+        Assert.False(_forecast.Estimate("pad", 55, charging: false)!.Value.AtLeast);
+    }
+
+    [Fact]
+    public void DeviceReportingInSteps_WobblingBetweenTwo_IsNotChargedElsewhere()
+    {
+        _forecast.Observe("pad", 75, charging: false, Start, step: 10);
+        for (var minute = 1; minute <= 120; minute++)
+            _forecast.Observe("pad", minute < 100 && minute % 2 == 0 ? 75 : 65, charging: false, Start.AddMinutes(minute), step: 10);
+
+        // One step lost in 2 hours, not 50: under two steps, so a floor.
+        AssertAbout(TimeSpan.FromHours(65 * 2 / 20.0), ofUse: true, _forecast.Estimate("pad", 65, charging: false));
+    }
+
+    [Fact]
+    public void AfterABreak_TheEstimateStays_AndTheFirstMinutesBackDontDecideIt()
+    {
+        Use(_forecast, "mouse", Start, TimeSpan.FromHours(2), 81, 76); // 2.5 points an hour
+        var before = _forecast.Estimate("mouse", 76, charging: false);
+
+        // Three weeks away, then ten minutes back without losing a point.
+        Use(_forecast, "mouse", Start.AddDays(21), TimeSpan.FromMinutes(10), 76, 76);
+        var after = _forecast.Estimate("mouse", 76, charging: false);
+
+        Assert.False(after!.Value.AtLeast);
+        Assert.InRange(after.Value.Duration / before!.Value.Duration, 1, 1.2);
+    }
+
+    [Fact]
+    public void DaysGearfuelWasntRunning_DontStretchDaysLeft()
+    {
+        Use(_forecast, "mouse", Start, TimeSpan.FromHours(2), 90, 80);
+        // The PC was off for five days.
+        Use(_forecast, "mouse", Start.AddDays(6), TimeSpan.FromHours(2), 80, 70);
+        _forecast.Observe("mouse", 70, charging: false, Start.AddDays(7));
+
+        AssertAbout(TimeSpan.FromDays(7), ofUse: false, _forecast.Estimate("mouse", 70, charging: false)); // 10 points a day
+    }
+
+    [Fact]
+    public void DaysTheDeviceWasntUsed_CountAsDaysWithoutDrain()
+    {
+        Use(_forecast, "pad", Start, TimeSpan.FromHours(2), 90, 80);
+        // The PC was on, but the controller stayed off.
+        for (var day = 1; day <= 5; day++)
+            _forecast.Watch(Start.AddDays(day));
+        Use(_forecast, "pad", Start.AddDays(6), TimeSpan.FromHours(2), 80, 70);
+        _forecast.Observe("pad", 70, charging: false, Start.AddDays(7));
+
+        var left = _forecast.Estimate("pad", 70, charging: false)!.Value.Duration;
+        Assert.InRange(left.TotalDays, 15, 40); // 20 points in a week, the recent day weighing most
+    }
+
+    [Fact]
+    public void WhatsLostAsleep_CountsTowardDaysLeft()
+    {
+        Use(_forecast, "keys", Start, TimeSpan.FromHours(2), 100, 90);
+        _forecast.Observe("keys", 85, charging: false, Start.AddHours(20)); // 5 points lost overnight
+        _forecast.Observe("keys", 85, charging: false, Start.AddDays(1).AddHours(1));
+
+        AssertAbout(TimeSpan.FromDays(85 / 15.0), ofUse: false, _forecast.Estimate("keys", 85, charging: false));
+    }
+
+    [Fact]
     public void AfterADay_ShowsDaysLeft_AtTheUsualDailyUse()
     {
         Use(_forecast, "pad", Start, TimeSpan.FromHours(2), 100, 90);
@@ -166,6 +250,13 @@ public class ForecastTests
         for (var minute = 0; minute <= minutes; minute++)
             forecast.Observe(id, fromPercent + (toPercent - fromPercent) * minute / minutes, charging, from.AddMinutes(minute));
         return from.AddMinutes(minutes);
+    }
+
+    // A DualShock 4 in use, holding one level.
+    void Pad(DateTimeOffset from, TimeSpan duration, int percent)
+    {
+        for (var minute = 0; minute <= (int)duration.TotalMinutes; minute++)
+            _forecast.Observe("pad", percent, charging: false, from.AddMinutes(minute), step: 10);
     }
 
     // History fades a little even within a test, so estimates are compared to within 2%.

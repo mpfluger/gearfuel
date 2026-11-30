@@ -38,6 +38,7 @@ sealed class DeviceTracker(Forecast forecast)
     /// <param name="connections">The HID collections present now; null when unknown.</param>
     public IReadOnlyList<DeviceStatus> Update(IReadOnlyList<BatteryReading> readings, DateTimeOffset now, IReadOnlySet<string>? connections = null)
     {
+        forecast.Watch(now);
         var elapsed = now - (_lastUpdate ?? now);
         _lastUpdate = now;
         if (elapsed > Asleep || elapsed < TimeSpan.Zero)
@@ -59,7 +60,7 @@ sealed class DeviceTracker(Forecast forecast)
                     _devices.Remove(moved);
             }
             _devices[reading.Id] = (reading, TimeSpan.Zero);
-            forecast.Observe(reading.Id, reading.Level, reading.Charging, now);
+            forecast.Observe(reading.Id, reading.Level, reading.Charging, now, reading.Step);
         }
         foreach (var id in _devices.Where(d => d.Value.Unanswered > ForgetAfter || IsGone(d.Value.Reading)).Select(d => d.Key).ToList())
             _devices.Remove(id);
