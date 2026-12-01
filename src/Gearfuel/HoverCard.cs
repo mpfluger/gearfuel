@@ -57,6 +57,11 @@ sealed partial class HoverCard : Form
         var y = Math.Clamp(pointer.Y - size.Height / 2, area.Top + margin, area.Bottom - size.Height - margin);
         Bounds = new Rectangle(new Point(x, y), size);
         if (!Visible) Show();
+        // Windows shows a hidden window where it last was in the stack of windows, which can be behind windows
+        // activated since, topmost or not; so it's put on top each time.
+        const nint top = -1;
+        const uint noSize = 0x1, noMove = 0x2, noActivate = 0x10;
+        SetWindowPos(Handle, top, 0, 0, 0, 0, noSize | noMove | noActivate);
         Invalidate();
     }
 
@@ -131,6 +136,10 @@ sealed partial class HoverCard : Form
     };
 
     int Scale(int pixels) => (int)Math.Round(pixels * DeviceDpi / 96f);
+
+    [LibraryImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static partial bool SetWindowPos(nint window, nint insertAfter, int x, int y, int width, int height, uint flags);
 
     [LibraryImport("dwmapi.dll")]
     private static partial int DwmSetWindowAttribute(nint window, int attribute, ref int value, int size);
