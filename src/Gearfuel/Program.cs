@@ -19,6 +19,9 @@ static class Program
         if (!isFirstInstance) return;
 
         ApplicationConfiguration.Initialize();
+        // A menu action that fails, e.g. while another app holds the clipboard, shows up in Copy diagnostics
+        // instead of as a crash dialog.
+        Application.ThreadException += (_, e) => Diagnostics.Report($"Unexpected error: {e.Exception}");
         using var app = new TrayApp(new BluetoothDevices(), new RazerDevices(), new LogitechDevices(), new PlayStationControllers(), new XboxControllers(), new Headsets());
         _ = Updater.KeepUpdatedAsync(restart: app.ExitThread);
         Application.Run(app);

@@ -31,5 +31,16 @@ public sealed class SettingsTests : IDisposable
         Assert.Equal(new Settings(), Settings.Load(_path));
     }
 
+    [Fact]
+    public void Saving_ReplacesTheFileWhole_AndLeavesNothingBeside()
+    {
+        File.WriteAllText(_path, """{"RingColor":"Purple","ChargeReminders":false,"SomethingLonger":"than what replaces it"}""");
+
+        new Settings(RingColor.Blue).Save(_path);
+
+        Assert.Equal(new Settings(RingColor.Blue), Settings.Load(_path));
+        Assert.False(File.Exists(_path + ".tmp"));
+    }
+
     public void Dispose() => File.Delete(_path);
 }

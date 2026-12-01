@@ -1,3 +1,5 @@
+using Gearfuel.Devices;
+
 namespace Gearfuel.Tests;
 
 public class ChargeRemindersTests
@@ -61,6 +63,21 @@ public class ChargeRemindersTests
 
         Assert.Equal("DualShock 4 is charged", Assert.Single(_reminders.Update([Pad(100, awake: true, charging: true)])).Title);
         Assert.Empty(_reminders.Update([Pad(100, awake: true, charging: true)]));
+    }
+
+    [Fact]
+    public void ControllerReportingFullOnItsCable_IsReportedCharged()
+    {
+        // From the controller's own reports: charging at level 9, then full (level 11) on the cable.
+        _reminders.Update([DualShock4(0x19)]);
+
+        Assert.Equal("DualShock 4 is charged", Assert.Single(_reminders.Update([DualShock4(0x1B)])).Title);
+
+        static DeviceStatus DualShock4(byte status)
+        {
+            var (percent, charging) = PlayStationControllers.ParseBattery(PlayStationControllersTests.Report(0x01, statusOffset: 30, status), bluetooth: false, isDualSense: false)!.Value;
+            return new("pad1", "DualShock 4", percent, charging, null, TimeSpan.Zero);
+        }
     }
 
     [Fact]

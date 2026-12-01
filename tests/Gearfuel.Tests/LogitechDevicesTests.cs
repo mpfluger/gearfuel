@@ -27,6 +27,38 @@ public class LogitechDevicesTests
         Assert.Equal([new Battery(1, "M720", 50, false)], await LogitechDevices.ReadAsync(receiver, LogitechDevices.ReceiverSlots));
     }
 
+    [Theory]
+    [InlineData(0x1004, 3)] // Unified Battery: full
+    [InlineData(0x1000, 3)] // Battery Status: charge complete
+    public async Task DeviceFullOnItsCable_CountsAsCharging(ushort feature, byte status)
+    {
+        var receiver = new FakeHidppReceiver(new() { [1] = new("PRO X TKL", 100, feature, status) });
+
+        Assert.Equal([new Battery(1, "PRO X TKL", 100, true)], await LogitechDevices.ReadAsync(receiver, LogitechDevices.ReceiverSlots));
+    }
+
+    [Theory]
+    [InlineData(8, 90)] // full
+    [InlineData(4, 50)] // good
+    [InlineData(2, 20)] // low
+    [InlineData(1, 5)] // critical
+    public async Task DeviceThatOnlyReportsARoughLevel_ShowsItAsAPercentage(byte level, int percent)
+    {
+        var receiver = new FakeHidppReceiver(new() { [1] = new("MX Keys", 0, Level: level) });
+
+        Assert.Equal([new Battery(1, "MX Keys", percent, false, Step: 40)], await LogitechDevices.ReadAsync(receiver, LogitechDevices.ReceiverSlots));
+    }
+
+    [Theory]
+    [InlineData(0x1004)] // no percentage, and no rough level either
+    [InlineData(0x1000)]
+    public async Task DeviceReportingNoLevel_IsSkipped_RatherThanShownEmpty(ushort feature)
+    {
+        var receiver = new FakeHidppReceiver(new() { [1] = new("M720", 0, feature, Level: 0) });
+
+        Assert.Empty(await LogitechDevices.ReadAsync(receiver, LogitechDevices.ReceiverSlots));
+    }
+
     [Fact]
     public async Task DeviceThatOnlyReportsVoltage_IsSkipped()
     {

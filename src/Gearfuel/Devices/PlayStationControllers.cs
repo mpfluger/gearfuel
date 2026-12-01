@@ -75,9 +75,12 @@ sealed class PlayStationControllers : IBatterySource
         };
         if (statusOffset is not int offset) return null;
 
+        // Charging includes full while still on the cable, as Linux reads it: the DualShock 4 reports the cable and
+        // the level (10 or 11 when full), the DualSense a state (1 charging, 2 full).
         var status = report[offset];
         var level = status & 0x0F; // tenths of a full charge
-        var charging = isDualSense ? status >> 4 == 1 : (status & 0x10) != 0 && level < 10;
-        return (Math.Min(level * 10 + 5, 100), charging);
+        var state = status >> 4;
+        var charging = isDualSense ? state is 1 or 2 : (status & 0x10) != 0;
+        return (isDualSense && state == 2 ? 100 : Math.Min(level * 10 + 5, 100), charging);
     }
 }

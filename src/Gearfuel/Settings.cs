@@ -29,8 +29,7 @@ sealed record Settings(RingColor RingColor = RingColor.Automatic, bool ChargeRem
     {
         try
         {
-            Directory.CreateDirectory(Path.GetDirectoryName(path)!);
-            File.WriteAllText(path, JsonSerializer.Serialize(this, Json));
+            WholeFile.Write(path, JsonSerializer.Serialize(this, Json));
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException)
         {

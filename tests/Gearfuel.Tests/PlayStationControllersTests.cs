@@ -15,8 +15,8 @@ public class PlayStationControllersTests
 
     [Theory]
     [InlineData(0x15, 55, true)] // cable, level 5: charging
-    [InlineData(0x1A, 100, false)] // cable, level 10: full
-    [InlineData(0x1B, 100, false)] // cable, level 11: full
+    [InlineData(0x1A, 100, true)] // cable, level 10: about full, still charging
+    [InlineData(0x1B, 100, true)] // cable, level 11: full, still on the cable
     [InlineData(0x00, 5, false)] // battery, empty
     public void DualShock4OverUsb_DecodesLevelAndCable(byte status, int percent, bool charging)
     {
@@ -32,7 +32,9 @@ public class PlayStationControllersTests
     {
         Assert.Equal((65, false), PlayStationControllers.ParseBattery(Report(reportId, statusOffset, 0x06), bluetooth, isDualSense: true));
         Assert.Equal((35, true), PlayStationControllers.ParseBattery(Report(reportId, statusOffset, 0x13), bluetooth, isDualSense: true));
-        Assert.Equal((100, false), PlayStationControllers.ParseBattery(Report(reportId, statusOffset, 0x2A), bluetooth, isDualSense: true));
+        // Full, still on the cable, whatever level it reports with that.
+        Assert.Equal((100, true), PlayStationControllers.ParseBattery(Report(reportId, statusOffset, 0x2A), bluetooth, isDualSense: true));
+        Assert.Equal((100, true), PlayStationControllers.ParseBattery(Report(reportId, statusOffset, 0x28), bluetooth, isDualSense: true));
     }
 
     [Theory]
@@ -44,7 +46,7 @@ public class PlayStationControllersTests
         Assert.Null(PlayStationControllers.ParseBattery(Report(0x01, statusOffset: 9, status: 0x08), bluetooth: true, isDualSense));
     }
 
-    static byte[] Report(byte id, int statusOffset, byte status)
+    internal static byte[] Report(byte id, int statusOffset, byte status)
     {
         var report = new byte[78];
         report[0] = id;

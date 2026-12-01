@@ -213,8 +213,7 @@ sealed class Forecast(string? path)
         if (path is null) return;
         try
         {
-            Directory.CreateDirectory(Path.GetDirectoryName(path)!);
-            File.WriteAllText(path, JsonSerializer.Serialize(_devices));
+            WholeFile.Write(path, JsonSerializer.Serialize(_devices));
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException)
         {

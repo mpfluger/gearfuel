@@ -23,7 +23,8 @@ sealed class LogitechDevices : IBatterySource
     static readonly TimeSpan ReprobeAfter = TimeSpan.FromHours(1);
     readonly Dictionary<string, (byte[] Slots, DateTimeOffset Probed)> _knownSlots = [];
 
-    internal sealed record Battery(byte Device, string? Name, int Percent, bool Charging);
+    /// <param name="Step">How far apart the levels the device reports are.</param>
+    internal sealed record Battery(byte Device, string? Name, int Percent, bool Charging, int Step = 1);
 
     public async Task<IReadOnlyList<BatteryReading>> ReadAsync(IReadOnlyList<HidDevice> hidDevices)
     {
@@ -43,7 +44,7 @@ sealed class LogitechDevices : IBatterySource
             var batteries = await ReadAsync(stream, candidates);
             if (probe) _knownSlots[hid.Path] = (batteries.Select(b => b.Device).ToArray(), now);
             foreach (var battery in batteries)
-                readings.Add(new($"{hid.Path}#{battery.Device}", battery.Name ?? hid.ProductName, battery.Percent, battery.Charging) { Connection = hid.Path });
+                readings.Add(new($"{hid.Path}#{battery.Device}", battery.Name ?? hid.ProductName, battery.Percent, battery.Charging) { Step = battery.Step, Connection = hid.Path });
         }
         return readings;
     }
@@ -54,8 +55,8 @@ sealed class LogitechDevices : IBatterySource
         var batteries = new List<Battery>();
         foreach (var device in await OnlineAsync(stream, candidates))
         {
-            if (await ReadBatteryAsync(stream, device) is (var percent, var charging))
-                batteries.Add(new(device, await ReadNameAsync(stream, device), percent, charging));
+            if (await ReadBatteryAsync(stream, device) is (var percent, var charging, var step))
+                batteries.Add(new(device, await ReadNameAsync(stream, device), percent, charging, step));
         }
         return batteries;
     }
@@ -75,12 +76,25 @@ sealed class LogitechDevices : IBatterySource
         return online;
     }
 
-    static async Task<(int Percent, bool Charging)?> ReadBatteryAsync(Stream stream, byte device)
+    // Charging includes full while still on power, as Solaar reads it.
+    static async Task<(int Percent, bool Charging, int Step)?> ReadBatteryAsync(Stream stream, byte device)
     {
-        if (await CallAsync(stream, device, UnifiedBatteryFeature, function: 1) is [var percent, _, var status, ..])
-            return (percent, status is 1 or 2); // charging, charging slowly
-        if (await CallAsync(stream, device, BatteryStatusFeature, function: 0) is [var level, _, var oldStatus, ..])
-            return (level, oldStatus is 1 or 2 or 4); // recharging, almost full, slow recharge
+        if (await CallAsync(stream, device, UnifiedBatteryFeature, function: 1) is [var percent, var level, var status, ..])
+        {
+            var charging = status is 1 or 2 or 3; // charging, charging slowly, full
+            if (percent > 0) return (percent, charging, 1);
+            // Some devices report only a rough level; these are the percentages Solaar shows for each.
+            return level switch
+            {
+                8 => (90, charging, 40), // full
+                4 => (50, charging, 40), // good
+                2 => (20, charging, 40), // low
+                1 => (5, charging, 40), // critical
+                _ => null,
+            };
+        }
+        if (await CallAsync(stream, device, BatteryStatusFeature, function: 0) is [> 0 and var oldLevel, _, var oldStatus, ..])
+            return (oldLevel, oldStatus is 1 or 2 or 3 or 4, 1); // recharging, almost full, full, slow recharge
         return null; // e.g. devices that only report a voltage
     }
 
