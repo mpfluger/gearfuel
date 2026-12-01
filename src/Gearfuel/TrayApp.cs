@@ -127,7 +127,7 @@ sealed class TrayApp : ApplicationContext
     internal static string Summary(IReadOnlyList<DeviceStatus> devices) =>
         devices.Count == 0
             ? "Gearfuel: no devices with a battery found"
-            : "Gearfuel: " + string.Join("; ", devices.Select(d => $"{d.Name} {d.Percent}%{(d.Charging ? ", charging" : d.Low ? ", low" : "")}"));
+            : "Gearfuel: " + string.Join("; ", devices.Select(d => $"{d.Name} {(d.Approximate ? "about " : "")}{d.Percent}%{(d.Charging ? ", charging" : d.Low ? ", low" : "")}"));
 
     void OnPowerModeChanged(object? sender, PowerModeChangedEventArgs e)
     {

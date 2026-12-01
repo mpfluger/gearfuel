@@ -17,6 +17,15 @@ sealed record DeviceStatus(string Id, string Name, int Percent, bool Charging, T
     public bool Low => !Charging && (TimeLeft is { OfUse: false } left ? left.Duration < TimeSpan.FromDays(1) : Percent <= LowPercent);
 
     public Tone Tone => Charging ? Tone.Charging : Low ? Tone.Low : Unreachable ? Tone.Unreachable : Tone.Normal;
+
+    /// <summary>The percentage is only roughly known: the device reports a few steps, or a voltage.</summary>
+    public bool Approximate { get; init; }
+
+    /// <summary>The percentage as the card and reminders show it, e.g. "~60%" for a rough one.</summary>
+    public string Level => Approximate ? $"~{Percent}%" : $"{Percent}%";
+
+    /// <summary>Days left at the usual pace, while not charging and once that pace is known.</summary>
+    public double? DaysLeft => this is { Charging: false, TimeLeft: { OfUse: false } left } ? left.Duration.TotalDays : null;
 }
 
 /// <summary>Keeps the last known state of recently seen devices, most urgent first.</summary>
@@ -72,9 +81,13 @@ sealed class DeviceTracker(Forecast forecast)
             .Select(d => new DeviceStatus(
                 d.Reading.Id, d.Reading.Name, d.Reading.Percent, d.Reading.Charging,
                 forecast.Estimate(d.Reading.Id, d.Reading.Level, d.Reading.Charging),
-                d.Unanswered))
-            .OrderBy(d => d.Charging ? 2 : d.Low ? 0 : 1) // devices that need charging, then the rest, then charging ones
-            .ThenBy(d => d.Percent)
+                d.Unanswered)
+            { Approximate = d.Reading.Approximate })
+            // Devices that need charging, then the rest, then charging ones. Within each, the one that runs out soonest
+            // first: by days left where known, otherwise by level.
+            .OrderBy(d => d.Charging ? 2 : d.Low ? 0 : 1)
+            .ThenBy(d => d.DaysLeft is null)
+            .ThenBy(d => d.DaysLeft ?? d.Percent)
             .ToList();
     }
 }

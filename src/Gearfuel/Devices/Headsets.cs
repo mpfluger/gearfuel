@@ -10,7 +10,10 @@ sealed class Headsets : IBatterySource
     static readonly TimeSpan Timeout = TimeSpan.FromSeconds(1);
 
     /// <param name="Step">How far apart the levels the headset reports are.</param>
-    internal readonly record struct Battery(int Percent, bool Charging, int Step = 1);
+    internal readonly record struct Battery(int Percent, bool Charging, int Step = 1)
+    {
+        public bool Approximate => Step >= 20;
+    }
 
     /// <summary>Writes a request and returns the first input report that answers it, or null if none does in time.</summary>
     internal delegate Task<byte[]?> Ask(byte[] request, Func<byte[], bool> answers);
@@ -38,7 +41,7 @@ sealed class Headsets : IBatterySource
             {
                 await using var stream = hid.OpenStream();
                 if (await model.ReadAsync(Asker(stream, hid)) is { } battery)
-                    readings.Add(new(hid.Path, hid.ProductName is { Length: > 0 } name ? name : model.Name, battery.Percent, battery.Charging) { Step = battery.Step, Connection = hid.Path });
+                    readings.Add(new(hid.Path, hid.ProductName is { Length: > 0 } name ? name : model.Name, battery.Percent, battery.Charging) { Step = battery.Step, Approximate = battery.Approximate, Connection = hid.Path });
             }
             catch (IOException e)
             {

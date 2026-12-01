@@ -30,7 +30,7 @@ Tested with a Razer DeathAdder V3 HyperSpeed and a Logitech PRO X TKL on their r
 
 ## Usage
 
-- The icon has up to two rings: outside, the device that needs charging soonest; inside, the next one. A full ring is a full battery; with no devices found, both rings are empty.
+- The icon has up to two rings: outside, the device that needs charging soonest (fewest days left once Gearfuel knows its pace, otherwise the lowest level); inside, the next one. A full ring is a full battery; with no devices found, both rings are empty.
 - **Red**: won't last a day at its usual pace (20% or less, until Gearfuel has learned the pace). **Green**: charging. **Gray**: no answer for 15 minutes, with its last level; it goes away after an hour. Mice and keyboards that are just asleep keep their color, and devices that disconnect, like a controller switched off, go away right away.
 - Hover the icon for every device, with its time left. After about an hour of use, that's hours of use left (*~40h use*), or for a device that has barely drained yet, how long it lasts at least (*100h+ use*); after a day, days left at your usual pace, which keeps adapting to the last few days of use. Charging doesn't reset what Gearfuel has learned, and while charging it shows the time until full.
 - When a device won't last the day, Gearfuel reminds you to charge it once you pause, e.g. when a controller is switched off, and says when a charging one is full. Windows' Focus Assist can hold them back while you play.
@@ -57,7 +57,7 @@ Windows only knows the battery level of some Bluetooth devices. For everything e
 
 - **Bluetooth**: the battery level Windows stores on the device's Bluetooth device node.
 - **Razer**: request/response feature reports, as documented by [OpenRazer](https://github.com/openrazer/openrazer).
-- **Logitech**: HID++ 2.0 requests, directly or through the receiver, as documented by [Solaar](https://github.com/pwr-Solaar/Solaar).
+- **Logitech**: HID++ 2.0 requests, directly or through the receiver, as documented by [Solaar](https://github.com/pwr-Solaar/Solaar). Devices that report a voltage instead of a percentage go through the Linux driver's voltage curve.
 - **PlayStation**: the battery byte in the controller's regular input reports, as laid out in the Linux `hid-playstation` driver.
 - **Xbox**: Windows' XInput battery information.
 - **Headsets**: vendor-specific requests, as documented by [HeadsetControl](https://github.com/Sapd/HeadsetControl).
@@ -67,7 +67,8 @@ The tests check each protocol against byte sequences captured from real devices,
 ## Known limitations
 
 - Razer Synapse and Logitech G HUB talk to the same devices. Gearfuel tells its replies apart from theirs, but under heavy traffic a reading can be skipped until the next refresh.
-- Logitech devices that only report a battery voltage (some older G mice) aren't supported.
+- Some devices report only a few levels (Xbox controllers, some Logitech and SteelSeries devices) or a voltage (some Logitech G mice). Their percentage is approximate and shows with a ~.
+- Over Bluetooth, a PlayStation controller reports its battery only once Steam, DS4Windows or a game has switched it to its full mode. Gearfuel doesn't switch it itself, as games that use DirectInput then lose the controller until it's turned off and on. Over USB, the battery always shows.
 - Controllers that another app opens exclusively (e.g. DS4Windows with *Hide DS4 Controller* on) can't be read.
 - Windows doesn't tell whether a Bluetooth device is charging, so those never show as charging.
 

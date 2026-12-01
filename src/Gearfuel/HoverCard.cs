@@ -97,7 +97,7 @@ sealed partial class HoverCard : Form
             var textColor = device.Unreachable ? Theme.SecondaryText : Theme.Text;
             var levelColor = device.Low || device.Charging ? Theme.For(device.Tone) : textColor;
             TextRenderer.DrawText(g, device.Name, font, new Rectangle(nameX, y, nameWidth, rowHeight), textColor, Line | TextFormatFlags.EndEllipsis);
-            TextRenderer.DrawText(g, $"{device.Percent}%", font, new Rectangle(nameX + nameWidth + gap, y, percentWidth, rowHeight), levelColor, Line | TextFormatFlags.Right);
+            TextRenderer.DrawText(g, device.Level, font, new Rectangle(nameX + nameWidth + gap, y, percentWidth, rowHeight), levelColor, Line | TextFormatFlags.Right);
             TextRenderer.DrawText(g, TimeColumn(device), font, new Rectangle(Width - padding - timeWidth, y, timeWidth, rowHeight), device.Low ? levelColor : Theme.SecondaryText, Line | TextFormatFlags.Right);
         }
     }

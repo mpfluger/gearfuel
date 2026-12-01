@@ -48,6 +48,14 @@ public class ChargeRemindersTests
     }
 
     [Fact]
+    public void RoughLevel_IsShownAsApproximate()
+    {
+        var xbox = new DeviceStatus("xbox", "Xbox controller", 20, false, null, TimeSpan.FromMinutes(3)) { Approximate = true };
+
+        Assert.Equal("~20% left.", Assert.Single(_reminders.Update([xbox])).Text);
+    }
+
+    [Fact]
     public void DevicesRunningLowTogether_ShareOneReminder()
     {
         var reminder = Assert.Single(_reminders.Update([Pad(15, awake: false), new("keys", "PRO X TKL", 10, false, null, TimeSpan.FromMinutes(5))]));

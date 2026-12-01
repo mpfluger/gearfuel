@@ -59,10 +59,23 @@ public class LogitechDevicesTests
         Assert.Empty(await LogitechDevices.ReadAsync(receiver, LogitechDevices.ReceiverSlots));
     }
 
-    [Fact]
-    public async Task DeviceThatOnlyReportsVoltage_IsSkipped()
+    [Theory]
+    [InlineData(3815, 0x00, 51, false)] // on battery, mid-curve
+    [InlineData(3900, 0x80, 66, true)] // on power, charging
+    [InlineData(4190, 0x81, 100, true)] // on power, full
+    [InlineData(3950, 0x82, 74, false)] // on power, but not charging (e.g. too warm)
+    [InlineData(3400, 0x00, 0, false)] // below the curve
+    public async Task DeviceThatReportsAVoltage_GoesThroughLinuxsCurve(int millivolts, byte flags, int percent, bool charging)
     {
-        var receiver = new FakeHidppReceiver(new() { [1] = new("G703", 70, BatteryFeature: 0x1001) });
+        var receiver = new FakeHidppReceiver(new() { [1] = new("G502 LIGHTSPEED", 0, BatteryFeature: 0x1001, ChargingStatus: flags, Millivolts: millivolts) });
+
+        Assert.Equal([new Battery(1, "G502 LIGHTSPEED", percent, charging, Step: 3)], await LogitechDevices.ReadAsync(receiver, LogitechDevices.ReceiverSlots));
+    }
+
+    [Fact]
+    public async Task DeviceWithNoBatteryFeature_IsSkipped()
+    {
+        var receiver = new FakeHidppReceiver(new() { [1] = new("G703", 70, BatteryFeature: 0x1002) });
 
         Assert.Empty(await LogitechDevices.ReadAsync(receiver, LogitechDevices.ReceiverSlots));
     }

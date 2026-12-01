@@ -10,9 +10,10 @@ public class TrayAppTests
             new("pad", "DualShock 4", 18, false, null, TimeSpan.Zero),
             new("mouse", "DeathAdder", 85, false, null, TimeSpan.Zero),
             new("headset", "Arctis Nova 7", 60, true, null, TimeSpan.Zero),
+            new("xbox", "Xbox controller", 60, false, null, TimeSpan.Zero) { Approximate = true },
         ];
 
-        Assert.Equal("Gearfuel: DualShock 4 18%, low; DeathAdder 85%; Arctis Nova 7 60%, charging", TrayApp.Summary(devices));
+        Assert.Equal("Gearfuel: DualShock 4 18%, low; DeathAdder 85%; Arctis Nova 7 60%, charging; Xbox controller about 60%", TrayApp.Summary(devices));
     }
 
     [Fact]

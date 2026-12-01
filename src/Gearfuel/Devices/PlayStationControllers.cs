@@ -16,7 +16,6 @@ sealed class PlayStationControllers : IBatterySource
         [0x0DF2] = "DualSense Edge",
     };
 
-    const byte CalibrationReport = 0x05;
     static readonly TimeSpan Timeout = TimeSpan.FromSeconds(1);
 
     public async Task<IReadOnlyList<BatteryReading>> ReadAsync(IReadOnlyList<HidDevice> hidDevices)
@@ -38,13 +37,9 @@ sealed class PlayStationControllers : IBatterySource
         var bluetooth = device.Path.Contains("{00001124-", StringComparison.OrdinalIgnoreCase);
         await using var stream = device.OpenStream();
 
-        // Over Bluetooth, controllers send battery-less reports until the calibration report is read.
-        if (bluetooth)
-        {
-            var calibration = new byte[device.FeatureReportLength];
-            calibration[0] = CalibrationReport;
-            HidDevice.GetFeature(stream.SafeFileHandle, calibration);
-        }
+        // Over Bluetooth, controllers report their battery only in their full mode, which Steam, DS4Windows and some
+        // games switch them to. Gearfuel doesn't switch them itself (reading the calibration report would): games
+        // that read the controller through DirectInput then no longer see it until it's turned off and on.
 
         using var timeout = new CancellationTokenSource(Timeout);
         var report = new byte[device.InputReportLength];

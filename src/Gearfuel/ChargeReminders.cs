@@ -48,8 +48,8 @@ sealed class ChargeReminders
         return low switch
         {
             [] => full,
-            [var device] => [new($"Charge your {device.Name}", $"{device.Percent}% left{Outlook(device)}."), .. full],
-            _ => [new($"Charge {low.Count} devices", string.Join(", ", low.Select(d => $"{d.Name} ({d.Percent}%)"))), .. full],
+            [var device] => [new($"Charge your {device.Name}", $"{device.Level} left{Outlook(device)}."), .. full],
+            _ => [new($"Charge {low.Count} devices", string.Join(", ", low.Select(d => $"{d.Name} ({d.Level})"))), .. full],
         };
     }
 

@@ -9,8 +9,8 @@ public class XboxControllersTests
     [InlineData(1, 20)] // low: red, like any device at 20%
     [InlineData(2, 60)]
     [InlineData(3, 100)]
-    public void BatteryLevel_MapsToAPercentage(byte level, int percent) =>
-        Assert.Equal(percent, XboxControllers.Reading(0, type: 3, level)?.Percent);
+    public void BatteryLevel_MapsToAnApproximatePercentage(byte level, int percent) =>
+        Assert.Equal((percent, true), XboxControllers.Reading(0, type: 3, level) is { } reading ? (reading.Percent, reading.Approximate) : default);
 
     [Theory]
     [InlineData(0)] // disconnected

@@ -30,6 +30,17 @@ public class DeviceTrackerTests
     }
 
     [Fact]
+    public void TheDeviceWithFewestDaysLeftComesFirst_NotTheLowestLevel()
+    {
+        // Two hours of use, then nothing until the next day: the mouse loses 10 points a day, the keyboard 2.
+        for (var minute = 0; minute <= 120; minute++)
+            _tracker.Update([Reading("mouse", 70 - 10 * minute / 120), Reading("keys", 32 - 2 * minute / 120)], Start.AddMinutes(minute));
+        var devices = _tracker.Update([Reading("mouse", 60), Reading("keys", 30)], Start.AddDays(1));
+
+        Assert.Equal(["mouse", "keys"], devices.Select(d => d.Name)); // 6 days left at 60%, before 15 at 30%
+    }
+
+    [Fact]
     public void Low_FallsBackToTwentyPercent_UntilThePaceIsKnown()
     {
         var devices = _tracker.Update([Reading("pad", 20), Reading("mouse", 21)], Start);

@@ -32,7 +32,7 @@ sealed partial class XboxControllers : IBatterySource
     /// </summary>
     internal static BatteryReading? Reading(int slot, byte type, byte level) =>
         type is Alkaline or NickelMetalHydride && level <= 3
-            ? new($"xinput:{slot}", slot == 0 ? "Xbox controller" : $"Xbox controller {slot + 1}", level switch { 0 => 5, 1 => 20, 2 => 60, _ => 100 }, Charging: false) { Step = 40 }
+            ? new($"xinput:{slot}", slot == 0 ? "Xbox controller" : $"Xbox controller {slot + 1}", level switch { 0 => 5, 1 => 20, 2 => 60, _ => 100 }, Charging: false) { Step = 40, Approximate = true }
             : null;
 
     static bool IsBluetoothXboxController(HidDevice hid) =>

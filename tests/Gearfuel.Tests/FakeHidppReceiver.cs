@@ -4,10 +4,11 @@ using System.Threading.Channels;
 namespace Gearfuel.Tests;
 
 /// <summary>A HID++ 2.0 device as a fake receiver presents it.</summary>
-/// <param name="BatteryFeature">0x1004 (Unified Battery), 0x1000 (Battery Status) or 0x1001 (voltage only).</param>
+/// <param name="BatteryFeature">0x1004 (Unified Battery), 0x1000 (Battery Status), 0x1001 (Battery Voltage) or another feature.</param>
 /// <param name="ChargingStatus">The battery feature's raw charging status code.</param>
 /// <param name="Level">Unified Battery's rough level: 8 full, 4 good, 2 low, 1 critical.</param>
-sealed record FakeHidppDevice(string Name, byte Percent, ushort BatteryFeature = 0x1004, byte ChargingStatus = 0, byte Level = 8)
+/// <param name="Millivolts">Battery Voltage's reading, whose flags are <paramref name="ChargingStatus"/>.</param>
+sealed record FakeHidppDevice(string Name, byte Percent, ushort BatteryFeature = 0x1004, byte ChargingStatus = 0, byte Level = 8, int Millivolts = 0)
 {
     // A device's feature table: position = index. Root is always 0, the rest in a device-specific order.
     ushort[] Features => [0x0000, 0x0001, 0x0003, 0x0005, 0x1B04, BatteryFeature];
@@ -22,6 +23,7 @@ sealed record FakeHidppDevice(string Name, byte Percent, ushort BatteryFeature =
             (0x0005, 1) => Encoding.ASCII.GetBytes(Name.PadRight(parameters[0] + 16).Substring(parameters[0], 16)),
             (0x1004, 1) => [Percent, Level, ChargingStatus, 0],
             (0x1000, 0) => [Percent, 0, ChargingStatus],
+            (0x1001, 0) => [(byte)(Millivolts >> 8), (byte)Millivolts, ChargingStatus],
             _ => null,
         };
 }
