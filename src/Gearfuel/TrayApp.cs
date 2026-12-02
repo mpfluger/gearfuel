@@ -242,8 +242,9 @@ sealed class TrayApp : ApplicationContext
             _followUpTimer.Dispose();
             _hoverTimer.Dispose();
             _card.Dispose();
-            _trayIcon.Icon.Dispose();
+            var icon = _trayIcon.Icon;
             _trayIcon.Dispose();
+            icon.Dispose();
         }
         base.Dispose(disposing);
     }

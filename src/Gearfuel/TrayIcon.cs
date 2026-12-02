@@ -130,7 +130,8 @@ sealed unsafe partial class TrayIcon : NativeWindow, IDisposable
     {
         if (_shown)
         {
-            var data = Data(0);
+            // The window and id name the icon; its image may be disposed by now.
+            var data = new NotifyIconData { Size = sizeof(NotifyIconData), Window = Handle, Id = IconId };
             Shell_NotifyIconW(NimDelete, ref data);
         }
         DestroyHandle();
