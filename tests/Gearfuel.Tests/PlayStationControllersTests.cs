@@ -42,7 +42,7 @@ public class PlayStationControllersTests
     [InlineData(true)]
     public void BluetoothReportsWithoutBattery_AreSkipped(bool isDualSense)
     {
-        // Until the calibration report is read, Bluetooth controllers send short 0x01 reports.
+        // Until an app such as Steam switches them to their full mode, Bluetooth controllers send short 0x01 reports.
         Assert.Null(PlayStationControllers.ParseBattery(Report(0x01, statusOffset: 9, status: 0x08), bluetooth: true, isDualSense));
     }
 

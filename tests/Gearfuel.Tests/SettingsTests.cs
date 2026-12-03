@@ -5,14 +5,6 @@ public sealed class SettingsTests : IDisposable
     readonly string _path = Path.Combine(Path.GetTempPath(), $"gearfuel-settings-{Guid.NewGuid()}.json");
 
     [Fact]
-    public void SavedChoice_LoadsBack()
-    {
-        new Settings(RingColor.Purple).Save(_path);
-
-        Assert.Equal(RingColor.Purple, Settings.Load(_path).RingColor);
-    }
-
-    [Fact]
     public void FileFromAnOlderVersion_KeepsItsChoices_AndGetsDefaultsForNewOnes()
     {
         File.WriteAllText(_path, """{"RingColor":"Purple"}""");

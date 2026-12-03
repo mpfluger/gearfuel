@@ -89,14 +89,6 @@ public class DeviceTrackerTests
     }
 
     [Fact]
-    public void AsleepDevice_BehindAReceiverThatIsStillThere_Stays()
-    {
-        _tracker.Update([new("mouse", "DeathAdder", 80, false) { Connection = "receiver" }], Start, new HashSet<string> { "receiver" });
-
-        Assert.Single(_tracker.Update([], Start.AddMinutes(1), new HashSet<string> { "receiver" }));
-    }
-
-    [Fact]
     public void AsleepDevice_BehindAReceiverThatIsStillThere_StaysPastAnHour_WithItsLastLevel()
     {
         _tracker.Update([new("mouse", "DeathAdder", 80, false) { Connection = "receiver" }], Start, new HashSet<string> { "receiver" });

@@ -123,7 +123,7 @@ sealed partial class HoverCard : Form
         }
     }
 
-    static string TimeColumn(DeviceStatus device) => device switch
+    internal static string TimeColumn(DeviceStatus device) => device switch
     {
         { Charging: true, Percent: >= 100 } => "full",
         { TimeLeft: null } => "learning…", // until the forecast has enough history
