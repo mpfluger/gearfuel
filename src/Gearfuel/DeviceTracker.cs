@@ -31,8 +31,9 @@ sealed record DeviceStatus(string Id, string Name, int Percent, bool Charging, T
 /// <summary>Keeps the last known state of recently seen devices, most urgent first.</summary>
 sealed class DeviceTracker(Forecast forecast)
 {
-    // Devices that stop answering may just be asleep: they show as unreachable for a while, then go away.
-    // Devices whose connection is gone go away right away.
+    // Devices that stop answering are usually just asleep, so they stay, shown as unreachable, while their connection
+    // (e.g. a receiver) is there, and go away as soon as it's gone. Those whose connection can't be seen go away after
+    // this long.
     static readonly TimeSpan ForgetAfter = TimeSpan.FromHours(1);
     // Updates come at least every minute while the PC is awake, so a longer gap is the PC asleep, which doesn't count:
     // a device can't answer then.
@@ -71,7 +72,7 @@ sealed class DeviceTracker(Forecast forecast)
             _devices[reading.Id] = (reading, TimeSpan.Zero);
             forecast.Observe(reading.Id, reading.Level, reading.Charging, now, reading.Step);
         }
-        foreach (var id in _devices.Where(d => d.Value.Unanswered > ForgetAfter || IsGone(d.Value.Reading)).Select(d => d.Key).ToList())
+        foreach (var id in _devices.Where(d => d.Value.Reading.Connection is null && d.Value.Unanswered > ForgetAfter || IsGone(d.Value.Reading)).Select(d => d.Key).ToList())
             _devices.Remove(id);
 
         bool IsGone(BatteryReading reading) =>

@@ -49,8 +49,9 @@ public class DeviceTrackerTests
     }
 
     [Fact]
-    public void SilentDevice_KeepsItsLastLevel_TurnsUnreachable_ThenIsForgotten()
+    public void SilentDevice_KeepsItsLastLevel_TurnsUnreachable_ThenIsForgotten_IfItsConnectionCantBeSeen()
     {
+        // Like an Xbox controller, read through XInput.
         _tracker.Update([Reading("mouse", 88)], Start);
 
         Assert.Equal((88, false), Single(Silent(Start, minutes: 10)));
@@ -96,6 +97,14 @@ public class DeviceTrackerTests
     }
 
     [Fact]
+    public void AsleepDevice_BehindAReceiverThatIsStillThere_StaysPastAnHour_WithItsLastLevel()
+    {
+        _tracker.Update([new("mouse", "DeathAdder", 80, false) { Connection = "receiver" }], Start, new HashSet<string> { "receiver" });
+
+        Assert.Equal((80, true), Single(Silent(Start, minutes: 120, new HashSet<string> { "receiver" })));
+    }
+
+    [Fact]
     public void DeviceSwitchingConnection_IsListedOnce()
     {
         _tracker.Update([new("receiver#1", "DeathAdder", 89, false)], Start);
@@ -115,11 +124,11 @@ public class DeviceTrackerTests
     }
 
     // Updates every minute, as while the PC is awake, with no device answering.
-    IReadOnlyList<DeviceStatus> Silent(DateTimeOffset from, int minutes)
+    IReadOnlyList<DeviceStatus> Silent(DateTimeOffset from, int minutes, IReadOnlySet<string>? connections = null)
     {
         IReadOnlyList<DeviceStatus> devices = [];
         for (var minute = 1; minute <= minutes; minute++)
-            devices = _tracker.Update([], from.AddMinutes(minute));
+            devices = _tracker.Update([], from.AddMinutes(minute), connections);
         return devices;
     }
 

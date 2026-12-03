@@ -125,7 +125,6 @@ sealed partial class HoverCard : Form
 
     static string TimeColumn(DeviceStatus device) => device switch
     {
-        { Unreachable: true } => $"{TimeText.Short(device.SinceSeen)} ago",
         { Charging: true, Percent: >= 100 } => "full",
         { TimeLeft: null } => "learning…", // until the forecast has enough history
         // A floor only says "plenty" beyond a point, and stays short that way.
