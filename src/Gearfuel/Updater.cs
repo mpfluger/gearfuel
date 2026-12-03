@@ -23,6 +23,7 @@ static class Updater
 
                 await manager.DownloadUpdatesAsync(update);
                 manager.WaitExitThenApplyUpdates(update.TargetFullRelease, silent: true, restart: true);
+                Diagnostics.Note($"Exiting to update to {update.TargetFullRelease.Version}");
                 restart();
                 return;
             }

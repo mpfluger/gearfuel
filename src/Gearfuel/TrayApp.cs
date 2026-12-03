@@ -26,6 +26,7 @@ sealed class TrayApp : ApplicationContext
     readonly System.Windows.Forms.Timer _hoverTimer = new() { Interval = 100 };
     IReadOnlyList<DeviceStatus> _devices = [];
     DateTimeOffset _lastRefresh;
+    string? _listed;
     Point _hoverPoint;
     bool _refreshing, _refreshAgain, _menuOpen;
     long _menuClosedAt;
@@ -78,6 +79,10 @@ sealed class TrayApp : ApplicationContext
             var readings = await Task.WhenAll(_sources.Select(source => ReadAsync(source, hidDevices)));
             _lastRefresh = DateTimeOffset.Now;
             _devices = _tracker.Update(readings.SelectMany(r => r).ToList(), _lastRefresh, hidDevices.Select(h => h.Path).ToHashSet());
+            // Devices coming and going, logged so a problem can be matched to, say, a controller switched on.
+            var listed = string.Join(", ", _devices.Select(d => d.Name).Order());
+            if (listed != _listed) Diagnostics.Note($"Devices: {(listed.Length > 0 ? listed : "none")}");
+            _listed = listed;
             UpdateIcon();
             _trayIcon.Text = Summary(_devices);
             if (_card.Visible) _card.ShowNear(_hoverPoint, _devices);
@@ -131,11 +136,18 @@ sealed class TrayApp : ApplicationContext
 
     void OnPowerModeChanged(object? sender, PowerModeChangedEventArgs e)
     {
-        if (e.Mode == PowerModes.Resume) _ = RefreshAsync();
+        if (e.Mode == PowerModes.Suspend) Diagnostics.Note("PC going to sleep");
+        if (e.Mode != PowerModes.Resume) return;
+        Diagnostics.Note("PC woke up");
+        _ = RefreshAsync();
     }
 
     // Windows may end the process without Exit being chosen, so the history is saved now.
-    void OnSessionEnding(object? sender, SessionEndingEventArgs e) => _forecast.Save();
+    void OnSessionEnding(object? sender, SessionEndingEventArgs e)
+    {
+        Diagnostics.Note($"Windows is ending the session ({e.Reason})");
+        _forecast.Save();
+    }
 
     void OnSessionSwitch(object? sender, SessionSwitchEventArgs e)
     {
@@ -162,7 +174,11 @@ sealed class TrayApp : ApplicationContext
             new("Charge reminders", () => Save(_settings with { ChargeReminders = !_settings.ChargeReminders }), Checked: _settings.ChargeReminders),
             new("Start with Windows", () => StartWithWindows.Enabled = !StartWithWindows.Enabled, Checked: StartWithWindows.Enabled),
             TrayMenuItem.Separator,
-            new("Exit", ExitThread, TrayMenu.ExitIcon),
+            new("Exit", () =>
+            {
+                Diagnostics.Note("Exit chosen");
+                ExitThread();
+            }, TrayMenu.ExitIcon),
         ]);
         _menuOpen = false;
         _menuClosedAt = Environment.TickCount64;

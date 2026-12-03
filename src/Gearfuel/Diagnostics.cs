@@ -4,19 +4,45 @@ using Gearfuel.Devices;
 
 namespace Gearfuel;
 
-/// <summary>Recent problems, and a report of what Gearfuel sees, to paste into an issue.</summary>
+/// <summary>
+/// A log of problems and events, such as Gearfuel starting and why it exits, kept in a file so it outlasts the
+/// process; and a report of what Gearfuel sees, to paste into an issue.
+/// </summary>
 static class Diagnostics
 {
-    const int MaxProblems = 20;
-    static readonly Queue<string> Problems = new();
+    // About a megabyte; past that, the log starts over, keeping the previous one beside it.
+    internal const long MaxLogLength = 1 << 20;
+    const int ReportedLines = 30;
+    static readonly Lock Gate = new();
+    static string? _path;
+
+    public static string DefaultPath => Path.Combine(AppInfo.DataDirectory, "gearfuel.log");
+
+    /// <summary>Where to log from now on; null to stop.</summary>
+    public static void LogTo(string? path) => _path = path;
 
     public static void Report(string problem)
     {
         Trace.TraceWarning(problem);
-        lock (Problems)
+        Note(problem);
+    }
+
+    public static void Note(string happening)
+    {
+        lock (Gate)
         {
-            Problems.Enqueue($"{DateTime.Now:yyyy-MM-dd HH:mm:ss} {problem}");
-            if (Problems.Count > MaxProblems) Problems.Dequeue();
+            if (_path is null) return;
+            try
+            {
+                Directory.CreateDirectory(Path.GetDirectoryName(_path)!);
+                if (new FileInfo(_path) is { Exists: true, Length: > MaxLogLength })
+                    File.Move(_path, Path.ChangeExtension(_path, ".old.log"), overwrite: true);
+                File.AppendAllText(_path, $"{DateTime.Now:yyyy-MM-dd HH:mm:ss} {happening}{Environment.NewLine}");
+            }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+            {
+                Trace.TraceWarning($"Couldn't write the log: {e.Message}");
+            }
         }
     }
 
@@ -35,12 +61,25 @@ static class Diagnostics
         foreach (var hid in hidDevices.DistinctBy(h => (h.VendorId, h.ProductId, h.UsagePage, h.Usage, h.InputReportLength, h.OutputReportLength, h.FeatureReportLength)).OrderBy(h => h.VendorId).ThenBy(h => h.ProductId))
             report.AppendLine($"  {hid.VendorId:X4}:{hid.ProductId:X4} {hid.UsagePage:X4}:{hid.Usage:X4} {hid.InputReportLength}/{hid.OutputReportLength}/{hid.FeatureReportLength} {hid.ProductName}");
 
-        report.AppendLine().AppendLine("Recent problems:");
-        lock (Problems)
-        {
-            if (Problems.Count == 0) report.AppendLine("  none");
-            foreach (var problem in Problems) report.AppendLine($"  {problem}");
-        }
+        report.AppendLine().AppendLine("Recent log:");
+        var log = RecentLog();
+        if (log.Count == 0) report.AppendLine("  nothing");
+        foreach (var line in log) report.AppendLine($"  {line}");
         return report.ToString();
+    }
+
+    static List<string> RecentLog()
+    {
+        lock (Gate)
+        {
+            try
+            {
+                return _path is not null && File.Exists(_path) ? File.ReadLines(_path).TakeLast(ReportedLines).ToList() : [];
+            }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+            {
+                return [$"Couldn't read the log: {e.Message}"];
+            }
+        }
     }
 }
