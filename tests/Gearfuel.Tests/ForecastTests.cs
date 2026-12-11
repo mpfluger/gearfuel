@@ -122,6 +122,23 @@ public class ForecastTests
     }
 
     [Fact]
+    public void DeviceAsleepForDays_ShowsTheTimeLeftItWillHaveWhenItWakes()
+    {
+        Use(_forecast, "keys", Start, TimeSpan.FromHours(2), 90, 80);
+        _forecast.Observe("keys", 80, charging: false, Start.AddDays(1));
+        var beforeSleep = _forecast.Estimate("keys", 80, charging: false, Start.AddDays(1))!.Value.Duration;
+        // The PC was on, but the keyboard stayed asleep.
+        for (var day = 2; day <= 5; day++)
+            _forecast.Watch(Start.AddDays(day));
+
+        var asleep = _forecast.Estimate("keys", 80, charging: false, Start.AddDays(5));
+        _forecast.Observe("keys", 80, charging: false, Start.AddDays(5));
+
+        Assert.Equal(_forecast.Estimate("keys", 80, charging: false, Start.AddDays(5)), asleep);
+        Assert.True(asleep!.Value.Duration > beforeSleep); // the idle days lowered the daily pace
+    }
+
+    [Fact]
     public void WhatsLostAsleep_CountsTowardDaysLeft()
     {
         Use(_forecast, "keys", Start, TimeSpan.FromHours(2), 100, 90);

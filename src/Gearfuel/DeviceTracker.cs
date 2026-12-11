@@ -81,7 +81,7 @@ sealed class DeviceTracker(Forecast forecast)
         return _devices.Values
             .Select(d => new DeviceStatus(
                 d.Reading.Id, d.Reading.Name, d.Reading.Percent, d.Reading.Charging,
-                forecast.Estimate(d.Reading.Id, d.Reading.Level, d.Reading.Charging),
+                forecast.Estimate(d.Reading.Id, d.Reading.Level, d.Reading.Charging, now),
                 d.Unanswered)
             { Approximate = d.Reading.Approximate })
             // Devices that need charging, then the rest, then charging ones. Within each, the one that runs out soonest

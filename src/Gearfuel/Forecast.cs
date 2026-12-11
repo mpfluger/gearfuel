@@ -144,8 +144,12 @@ sealed class Forecast(string? path)
     static double Fading(double keep, double change, double hours, double minChange, double minHours) =>
         Reached(change, minChange) && Reached(hours, minHours) ? Math.Clamp(Math.Max(minChange / change, minHours / hours), keep, 1) : 1;
 
+    /// <param name="now">
+    /// Defaults to when the device was last seen. Days since then that Gearfuel ran count as days the device wasn't
+    /// used, so a device asleep for days shows the same time left as once it wakes.
+    /// </param>
     /// <returns>Null until there's enough history.</returns>
-    public TimeLeft? Estimate(string id, double percent, bool charging)
+    public TimeLeft? Estimate(string id, double percent, bool charging, DateTimeOffset? now = null)
     {
         if (!_devices.TryGetValue(id, out var device)) return null;
 
@@ -166,7 +170,7 @@ sealed class Forecast(string? path)
         // Once there's a whole day, the points lost a day cover both how fast it drains and how much it's used.
         // Only whole days Gearfuel ran count, so a day's estimate doesn't swing with when in the day the device is
         // used, nor do days the PC was off stretch it.
-        var today = device.Day(device.LastSeen);
+        var today = device.Day(now ?? device.LastSeen);
         double drained = 0, weights = 0;
         foreach (var day in device.Watched.Where(day => day < today && day >= today - DaysKept))
         {

@@ -136,10 +136,7 @@ sealed class TrayApp : ApplicationContext
 
     void OnPowerModeChanged(object? sender, PowerModeChangedEventArgs e)
     {
-        if (e.Mode == PowerModes.Suspend) Diagnostics.Note("PC going to sleep");
-        if (e.Mode != PowerModes.Resume) return;
-        Diagnostics.Note("PC woke up");
-        _ = RefreshAsync();
+        if (e.Mode == PowerModes.Resume) _ = RefreshAsync();
     }
 
     // Windows may end the process without Exit being chosen, so the history is saved now.
