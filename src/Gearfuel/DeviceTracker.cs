@@ -7,14 +7,21 @@ namespace Gearfuel;
 /// <param name="SinceSeen">Time awake since the device last answered; the other values are from then.</param>
 sealed record DeviceStatus(string Id, string Name, int Percent, bool Charging, TimeLeft? TimeLeft, TimeSpan SinceSeen)
 {
+    // A pace learned mostly mid-charge overstates what's left near empty, where many devices' levels fall faster; and
+    // devices that report only a few levels report "low" as 20%.
     const int LowPercent = 20;
+    // Less than a session of use, e.g. an evening's play.
+    static readonly TimeSpan LowUse = TimeSpan.FromHours(2);
     // Devices that stop answering are often just asleep, so their last level stays as is for a while.
     static readonly TimeSpan UnreachableAfter = TimeSpan.FromMinutes(15);
 
     public bool Unreachable => SinceSeen > UnreachableAfter;
 
-    /// <summary>Won't last a day at its usual pace, or, until that's known, nearly empty.</summary>
-    public bool Low => !Charging && (TimeLeft is { OfUse: false } left ? left.Duration < TimeSpan.FromDays(1) : Percent <= LowPercent);
+    /// <summary>
+    /// Nearly empty, or known to last less than a session of use. A floor doesn't count: the device may last much
+    /// longer.
+    /// </summary>
+    public bool Low => !Charging && (Percent <= LowPercent || TimeLeft is { AtLeast: false } left && left.Duration < LowUse);
 
     public Tone Tone => Charging ? Tone.Charging : Low ? Tone.Low : Unreachable ? Tone.Unreachable : Tone.Normal;
 
@@ -24,8 +31,8 @@ sealed record DeviceStatus(string Id, string Name, int Percent, bool Charging, T
     /// <summary>The percentage as the card and reminders show it, e.g. "~60%" for a rough one.</summary>
     public string Level => Approximate ? $"~{Percent}%" : $"{Percent}%";
 
-    /// <summary>Days left at the usual pace, while not charging and once that pace is known.</summary>
-    public double? DaysLeft => this is { Charging: false, TimeLeft: { OfUse: false } left } ? left.Duration.TotalDays : null;
+    /// <summary>Hours of use left, or at least left, while not charging and once known.</summary>
+    public double? HoursLeft => this is { Charging: false, TimeLeft: { } left } ? left.Duration.TotalHours : null;
 }
 
 /// <summary>Keeps the last known state of recently seen devices, most urgent first.</summary>
@@ -48,7 +55,6 @@ sealed class DeviceTracker(Forecast forecast)
     /// <param name="connections">The HID collections present now; null when unknown.</param>
     public IReadOnlyList<DeviceStatus> Update(IReadOnlyList<BatteryReading> readings, DateTimeOffset now, IReadOnlySet<string>? connections = null)
     {
-        forecast.Watch(now);
         var elapsed = now - (_lastUpdate ?? now);
         _lastUpdate = now;
         if (elapsed > Asleep || elapsed < TimeSpan.Zero)
@@ -81,14 +87,14 @@ sealed class DeviceTracker(Forecast forecast)
         return _devices.Values
             .Select(d => new DeviceStatus(
                 d.Reading.Id, d.Reading.Name, d.Reading.Percent, d.Reading.Charging,
-                forecast.Estimate(d.Reading.Id, d.Reading.Level, d.Reading.Charging, now),
+                forecast.Estimate(d.Reading.Id, d.Reading.Level, d.Reading.Charging),
                 d.Unanswered)
             { Approximate = d.Reading.Approximate })
             // Devices that need charging, then the rest, then charging ones. Within each, the one that runs out soonest
-            // first: by days left where known, otherwise by level.
+            // first: by hours of use left where known, otherwise by level.
             .OrderBy(d => d.Charging ? 2 : d.Low ? 0 : 1)
-            .ThenBy(d => d.DaysLeft is null)
-            .ThenBy(d => d.DaysLeft ?? d.Percent)
+            .ThenBy(d => d.HoursLeft is null)
+            .ThenBy(d => d.HoursLeft ?? d.Percent)
             .ToList();
     }
 }

@@ -16,36 +16,42 @@ public class DeviceTrackerTests
     }
 
     [Fact]
-    public void Low_MeansWontLastADay_OnceThePaceIsKnown()
+    public void Low_MeansUnderTwoHoursOfUseLeft_OnceThePaceIsKnown()
     {
-        // Two hours of use, then nothing until the next day.
+        IReadOnlyList<DeviceStatus> devices = [];
         for (var minute = 0; minute <= 120; minute++)
-            _tracker.Update([Reading("pad", 90 - 50 * minute / 120), Reading("mouse", 30 - 12 * minute / 120)], Start.AddMinutes(minute));
-        var devices = _tracker.Update([Reading("pad", 40), Reading("mouse", 18)], Start.AddDays(1));
+            devices = _tracker.Update([Reading("pad", 90 - 50 * minute / 120), Reading("mouse", 60 - 6 * minute / 120)], Start.AddMinutes(minute));
 
-        var pad = devices.Single(d => d.Name == "pad"); // 50 points a day: 40% lasts about 19 hours
-        var mouse = devices.Single(d => d.Name == "mouse"); // 12 points a day: 18% lasts a day and a half
+        var pad = devices.Single(d => d.Name == "pad"); // 25 points an hour: 40% lasts about an hour and a half
+        var mouse = devices.Single(d => d.Name == "mouse"); // 3 points an hour: 54% lasts 18 hours
         Assert.True(pad.Low);
         Assert.False(mouse.Low);
     }
 
     [Fact]
-    public void TheDeviceWithFewestDaysLeftComesFirst_NotTheLowestLevel()
+    public void Low_MeansUnderTwoHoursOfUse_OrTwentyPercentOrLess()
     {
-        // Two hours of use, then nothing until the next day: the mouse loses 10 points a day, the keyboard 2.
-        for (var minute = 0; minute <= 120; minute++)
-            _tracker.Update([Reading("mouse", 70 - 10 * minute / 120), Reading("keys", 32 - 2 * minute / 120)], Start.AddMinutes(minute));
-        var devices = _tracker.Update([Reading("mouse", 60), Reading("keys", 30)], Start.AddDays(1));
+        static bool Low(int percent, TimeLeft? left = null, bool charging = false) =>
+            new DeviceStatus("id", "Device", percent, charging, left, TimeSpan.Zero).Low;
 
-        Assert.Equal(["mouse", "keys"], devices.Select(d => d.Name)); // 6 days left at 60%, before 15 at 30%
+        Assert.True(Low(20)); // before the pace is known, too
+        Assert.False(Low(21));
+        Assert.True(Low(20, new(TimeSpan.FromHours(30)))); // plenty of use left, but nearly empty
+        Assert.True(Low(40, new(TimeSpan.FromHours(1.9))));
+        Assert.False(Low(40, new(TimeSpan.FromHours(2))));
+        Assert.False(Low(40, new(TimeSpan.FromHours(1.9), AtLeast: true))); // may last much longer
+        Assert.False(Low(15, charging: true));
     }
 
     [Fact]
-    public void Low_FallsBackToTwentyPercent_UntilThePaceIsKnown()
+    public void TheDeviceWithLeastUseLeftComesFirst_NotTheLowestLevel()
     {
-        var devices = _tracker.Update([Reading("pad", 20), Reading("mouse", 21)], Start);
+        // Two hours of use: the mouse loses 5 points an hour, the keyboard 1.
+        IReadOnlyList<DeviceStatus> devices = [];
+        for (var minute = 0; minute <= 120; minute++)
+            devices = _tracker.Update([Reading("keys", 32 - 2 * minute / 120), Reading("mouse", 70 - 10 * minute / 120)], Start.AddMinutes(minute));
 
-        Assert.Equal([true, false], devices.Select(d => d.Low));
+        Assert.Equal(["mouse", "keys"], devices.Select(d => d.Name)); // 12 hours of use left at 60%, before 30 at 30%
     }
 
     [Fact]

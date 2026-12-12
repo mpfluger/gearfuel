@@ -3,7 +3,7 @@ namespace Gearfuel;
 readonly record struct Reminder(string Title, string Text);
 
 /// <summary>
-/// Decides when to remind about charging: once per discharge, when a device that won't last the day pauses (falls
+/// Decides when to remind about charging: once per discharge, when a device that's running low pauses (falls
 /// asleep, or is switched off and disappears), so the reminder doesn't interrupt a game; and once per charge, when it's full.
 /// </summary>
 sealed class ChargeReminders
@@ -56,8 +56,7 @@ sealed class ChargeReminders
     static string Outlook(DeviceStatus device) => device.TimeLeft switch
     {
         { AtLeast: true } left => $", at least {TimeText.Hours(left.Duration)} of use",
-        { OfUse: true } left => $", about {TimeText.Short(left.Duration)} of use",
-        { } left => $", about {TimeText.Short(left.Duration)} at your usual pace",
+        { } left => $", about {TimeText.Hours(left.Duration)} of use",
         null => "",
     };
 }

@@ -17,6 +17,14 @@ public class ChargeRemindersTests
     }
 
     [Fact]
+    public void DeviceWithLessThanASessionOfUseLeft_IsRemindedOf_AboveTwentyPercent()
+    {
+        var pad = new DeviceStatus("pad1", "DualShock 4", 35, false, new TimeLeft(TimeSpan.FromHours(1.8)), TimeSpan.FromMinutes(3));
+
+        Assert.Equal("35% left, about 1h of use.", Assert.Single(_reminders.Update([pad])).Text);
+    }
+
+    [Fact]
     public void LowDevice_SwitchedOff_IsRemindedOfAsItDisappears()
     {
         Assert.Empty(_reminders.Update([Pad(15, awake: true)]));
@@ -101,6 +109,6 @@ public class ChargeRemindersTests
     }
 
     static DeviceStatus Pad(int percent, bool awake, bool charging = false, string id = "pad1") =>
-        new(id, "DualShock 4", percent, charging, charging ? null : new TimeLeft(TimeSpan.FromHours(2), OfUse: true),
+        new(id, "DualShock 4", percent, charging, charging ? null : new TimeLeft(TimeSpan.FromHours(2)),
             awake ? TimeSpan.Zero : TimeSpan.FromMinutes(3));
 }
