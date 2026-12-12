@@ -9,11 +9,15 @@ sealed partial class HoverCard : Form
     static readonly bool RoundsCorners = Environment.OSVersion.Version.Build >= 22000;
 
     // Layout in pixels at 100% scaling.
-    const int Width100 = 300, Padding100 = 10, RowHeight100 = 26, Marker100 = 16, Gap100 = 10, PercentColumn100 = 40, TimeColumn100 = 76;
+    const int Width100 = 300, Padding100 = 10, HeaderHeight100 = 18, RowHeight100 = 26, Marker100 = 16, Gap100 = 10;
+    const int PercentColumn100 = 40, TimeColumn100 = 76, PaceColumn100 = 70;
+    // Beyond this, how long a device lasts no longer matters for when to charge it.
+    static readonly TimeSpan MaxPace = TimeSpan.FromDays(12 * 7);
 
     const TextFormatFlags Line = TextFormatFlags.SingleLine | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix;
 
     IReadOnlyList<DeviceStatus> _devices = [];
+    bool _showsPace;
 
     public HoverCard()
     {
@@ -47,10 +51,14 @@ sealed partial class HoverCard : Form
     }
 
     /// <summary>Shows the devices next to the pointer, on the side of the taskbar facing the screen.</summary>
-    public void ShowNear(Point pointer, IReadOnlyList<DeviceStatus> devices)
+    /// <param name="showsPace">Whether to show how long each device lasts at its usual use.</param>
+    public void ShowNear(Point pointer, IReadOnlyList<DeviceStatus> devices, bool showsPace)
     {
         _devices = devices;
-        var size = new Size(Scale(Width100), Scale(2 * Padding100 + Math.Max(1, devices.Count) * RowHeight100));
+        _showsPace = showsPace;
+        var width = Width100 + (showsPace ? Gap100 + PaceColumn100 : 0);
+        var height = 2 * Padding100 + (devices.Count > 0 ? HeaderHeight100 + devices.Count * RowHeight100 : RowHeight100);
+        var size = new Size(Scale(width), Scale(height));
         var area = Screen.FromPoint(pointer).WorkingArea;
         var margin = Scale(8);
         var x = Math.Clamp(pointer.X - size.Width / 2, area.Left + margin, area.Right - size.Width - margin);
@@ -77,10 +85,13 @@ sealed partial class HoverCard : Form
             g.DrawRectangle(border, 0, 0, Width - 1, Height - 1);
         }
 
-        int padding = Scale(Padding100), rowHeight = Scale(RowHeight100), marker = Scale(Marker100), gap = Scale(Gap100);
-        int percentWidth = Scale(PercentColumn100), timeWidth = Scale(TimeColumn100);
+        int padding = Scale(Padding100), header = Scale(HeaderHeight100), rowHeight = Scale(RowHeight100), marker = Scale(Marker100), gap = Scale(Gap100);
+        int percentWidth = Scale(PercentColumn100), timeWidth = Scale(TimeColumn100), paceWidth = Scale(PaceColumn100);
+        var paceX = Width - padding - paceWidth;
+        var timeX = (_showsPace ? paceX - gap : Width - padding) - timeWidth;
+        var percentX = timeX - gap - percentWidth;
         var nameX = padding + marker + gap;
-        var nameWidth = Width - nameX - gap - percentWidth - gap - timeWidth - padding;
+        var nameWidth = percentX - gap - nameX;
 
         if (_devices.Count == 0)
         {
@@ -88,17 +99,26 @@ sealed partial class HoverCard : Form
             return;
         }
 
+        // The time columns name what they count once, rather than on every row.
+        using (var small = new Font("Segoe UI", Scale(11), GraphicsUnit.Pixel))
+        {
+            TextRenderer.DrawText(g, "use left", small, new Rectangle(timeX, padding, timeWidth, header), Theme.SecondaryText, Line | TextFormatFlags.Right);
+            if (_showsPace) TextRenderer.DrawText(g, "at your pace", small, new Rectangle(paceX, padding, paceWidth, header), Theme.SecondaryText, Line | TextFormatFlags.Right);
+        }
+
         for (var i = 0; i < _devices.Count; i++)
         {
             var device = _devices[i];
-            var y = padding + i * rowHeight;
+            var y = padding + header + i * rowHeight;
             DrawMarker(g, i, new RectangleF(padding, y + (rowHeight - marker) / 2f, marker, marker));
 
             var textColor = device.Unreachable ? Theme.SecondaryText : Theme.Text;
             var levelColor = device.Low || device.Charging ? Theme.For(device.Tone) : textColor;
             TextRenderer.DrawText(g, device.Name, font, new Rectangle(nameX, y, nameWidth, rowHeight), textColor, Line | TextFormatFlags.EndEllipsis);
-            TextRenderer.DrawText(g, device.Level, font, new Rectangle(nameX + nameWidth + gap, y, percentWidth, rowHeight), levelColor, Line | TextFormatFlags.Right);
-            TextRenderer.DrawText(g, TimeColumn(device), font, new Rectangle(Width - padding - timeWidth, y, timeWidth, rowHeight), device.Low ? levelColor : Theme.SecondaryText, Line | TextFormatFlags.Right);
+            TextRenderer.DrawText(g, device.Level, font, new Rectangle(percentX, y, percentWidth, rowHeight), levelColor, Line | TextFormatFlags.Right);
+            TextRenderer.DrawText(g, TimeColumn(device), font, new Rectangle(timeX, y, timeWidth, rowHeight), device.Low ? levelColor : Theme.SecondaryText, Line | TextFormatFlags.Right);
+            // Only the hours of use turn red: they alone decide when a device needs charging.
+            if (_showsPace) TextRenderer.DrawText(g, PaceColumn(device), font, new Rectangle(paceX, y, paceWidth, rowHeight), Theme.SecondaryText, Line | TextFormatFlags.Right);
         }
     }
 
@@ -129,8 +149,17 @@ sealed partial class HoverCard : Form
         { TimeLeft: null } => "learning…", // until the forecast has enough history
         { TimeLeft: { } left, Charging: true } => $"full in {TimeText.Short(left.Duration)}",
         // A floor only says "plenty" beyond a point, and stays short that way.
-        { TimeLeft: { AtLeast: true } left } => $"{TimeText.Hours(TimeSpan.FromHours(Math.Min(left.Duration.TotalHours, 100)))}+ use",
-        { TimeLeft: { } left } => $"{TimeText.Hours(left.Duration)} use",
+        { TimeLeft: { AtLeast: true } left } => $"{TimeText.Hours(TimeSpan.FromHours(Math.Min(left.Duration.TotalHours, 100)))}+",
+        { TimeLeft: { } left } => TimeText.Hours(left.Duration),
+    };
+
+    /// <summary>Blank while charging, and until the device has been used on a whole day.</summary>
+    internal static string PaceColumn(DeviceStatus device) => device.AtYourPace switch
+    {
+        { } pace when pace.Duration > MaxPace => $"{TimeText.Short(MaxPace)}+",
+        { AtLeast: true } pace => $"{TimeText.Short(pace.Duration)}+",
+        { } pace => TimeText.Short(pace.Duration),
+        null => "",
     };
 
     int Scale(int pixels) => (int)Math.Round(pixels * DeviceDpi / 96f);

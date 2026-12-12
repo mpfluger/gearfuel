@@ -110,6 +110,62 @@ public class ForecastTests
     }
 
     [Fact]
+    public void AtYourPace_IsTheHoursOfUseLeft_AtTheUsualHoursOfUseADay()
+    {
+        Use(_forecast, "pad", Start, TimeSpan.FromHours(2), 100, 90); // 5 points an hour
+        Use(_forecast, "pad", Start.AddDays(1), TimeSpan.FromHours(2), 90, 80);
+        var now = Start.AddDays(2);
+        var left = _forecast.Estimate("pad", 80, charging: false)!.Value;
+
+        AssertAbout(TimeSpan.FromHours(16), left);
+        AssertAbout(TimeSpan.FromDays(8), _forecast.AtYourPace("pad", left, now)); // two hours a day
+    }
+
+    [Fact]
+    public void AtYourPace_CountsOnlyWholeDays()
+    {
+        var end = Use(_forecast, "pad", Start, TimeSpan.FromHours(2), 100, 90);
+        var left = _forecast.Estimate("pad", 90, charging: false)!.Value;
+
+        Assert.Null(_forecast.AtYourPace("pad", left, end));
+        Assert.NotNull(_forecast.AtYourPace("pad", left, Start.AddDays(1)));
+    }
+
+    [Fact]
+    public void AtYourPace_DoesntCountDaysThePCWasOff()
+    {
+        Use(_forecast, "pad", Start, TimeSpan.FromHours(2), 100, 90);
+        var left = _forecast.Estimate("pad", 90, charging: false)!.Value;
+
+        // Off for four days: still the two hours a day of the one day seen.
+        AssertAbout(TimeSpan.FromDays(9), _forecast.AtYourPace("pad", left, Start.AddDays(5)));
+    }
+
+    [Fact]
+    public void AtYourPace_CountsDaysTheDeviceWasntUsed_TheSameAsleepOrAwake()
+    {
+        Use(_forecast, "pad", Start, TimeSpan.FromHours(2), 100, 90);
+        var left = _forecast.Estimate("pad", 90, charging: false)!.Value;
+        // The PC was on, but the controller stayed off.
+        for (var day = 1; day <= 4; day++)
+            _forecast.Watch(Start.AddDays(day));
+
+        var asleep = _forecast.AtYourPace("pad", left, Start.AddDays(5))!.Value.Duration;
+        _forecast.Observe("pad", 90, charging: false, Start.AddDays(5)); // switched on again
+
+        Assert.InRange(asleep.TotalDays, 50, 80); // two hours in five days, the recent days weighing most
+        Assert.Equal(asleep, _forecast.AtYourPace("pad", left, Start.AddDays(5))!.Value.Duration);
+    }
+
+    [Fact]
+    public void AtYourPace_OfAFloor_IsAFloor()
+    {
+        Use(_forecast, "pad", Start, TimeSpan.FromHours(2), 100, 90);
+
+        Assert.True(_forecast.AtYourPace("pad", new(TimeSpan.FromHours(40), AtLeast: true), Start.AddDays(1))!.Value.AtLeast);
+    }
+
+    [Fact]
     public void Charging_KeepsWhatWasLearned()
     {
         Use(_forecast, "pad", Start, TimeSpan.FromHours(2), 100, 90);
@@ -202,6 +258,25 @@ public class ForecastTests
             File.WriteAllText(path, """{"pad":{"FirstSeen":"2026-11-01T09:00:00+00:00","LastSeen":"2026-11-01T10:00:00+00:00","Percent":94,"Charging":false,"Step":1,"Drained":6,"UseHours":1,"Charged":0,"ChargeHours":0,"DailyDrain":{"0":6},"Watched":[0],"MinChange":2}}""");
 
             AssertAbout(TimeSpan.FromHours(94 / 6.0), new Forecast(path).Estimate("pad", 94, charging: false));
+        }
+        finally
+        {
+            File.Delete(path);
+        }
+    }
+
+    [Fact]
+    public void HistoryFromVersion180_LearnsDaysAtYourPace()
+    {
+        var path = Path.Combine(Path.GetTempPath(), $"gearfuel-forecast-{Guid.NewGuid()}.json");
+        try
+        {
+            File.WriteAllText(path, """{"pad":{"LastSeen":"2026-11-01T09:00:00+00:00","Percent":100,"Charging":false,"Step":1,"Drained":0,"UseHours":0,"Charged":0,"ChargeHours":0,"MinChange":2}}""");
+            var forecast = new Forecast(path);
+            Use(forecast, "pad", Start, TimeSpan.FromHours(2), 100, 90);
+            var left = forecast.Estimate("pad", 90, charging: false)!.Value;
+
+            AssertAbout(TimeSpan.FromDays(9), forecast.AtYourPace("pad", left, Start.AddDays(1)));
         }
         finally
         {

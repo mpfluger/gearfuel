@@ -44,6 +44,24 @@ public class DeviceTrackerTests
     }
 
     [Fact]
+    public void DaysAtYourPace_ShowOnceTheDeviceWasUsedOnAWholeDay_AndNotWhileCharging()
+    {
+        for (var minute = 0; minute <= 120; minute++)
+            _tracker.Update([Reading("pad", 90 - 10 * minute / 120)], Start.AddMinutes(minute));
+        Assert.Null(_tracker.Update([Reading("pad", 80)], Start.AddMinutes(121)).Single().AtYourPace);
+
+        var nextDay = _tracker.Update([Reading("pad", 80)], Start.AddDays(1)).Single();
+        Assert.InRange(nextDay.AtYourPace!.Value.Duration.TotalDays, 7.8, 8.2); // 16 hours of use, at two a day
+
+        // Charging for 20 minutes, long enough to know when it'll be full.
+        DeviceStatus charging = nextDay;
+        for (var minute = 1; minute <= 20; minute++)
+            charging = _tracker.Update([Reading("pad", 80 + minute / 2, charging: true)], Start.AddDays(1).AddMinutes(minute)).Single();
+        Assert.NotNull(charging.TimeLeft);
+        Assert.Null(charging.AtYourPace);
+    }
+
+    [Fact]
     public void TheDeviceWithLeastUseLeftComesFirst_NotTheLowestLevel()
     {
         // Two hours of use: the mouse loses 5 points an hour, the keyboard 1.

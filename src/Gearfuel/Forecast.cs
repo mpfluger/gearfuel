@@ -8,9 +8,9 @@ readonly record struct TimeLeft(TimeSpan Duration, bool AtLeast = false);
 
 /// <summary>
 /// Estimates how many hours of use each device's battery has left, from how fast its level drops while the device is
-/// in use, and how long it takes to charge. A device counts as in use while it answers: idle mice and keyboards fall
-/// asleep, and controllers are switched off, so neither the time asleep nor what's lost asleep counts. Recent use
-/// counts most; charging resets nothing.
+/// in use, and how long it takes to charge; and how long those hours last at the device's usual hours of use a day. A
+/// device counts as in use while it answers: idle mice and keyboards fall asleep, and controllers are switched off, so
+/// neither the time asleep nor what's lost asleep counts. Recent use counts most; charging resets nothing.
 /// </summary>
 sealed class Forecast(string? path)
 {
@@ -21,6 +21,7 @@ sealed class Forecast(string? path)
     // What was learned weighs half as much four days later, so the pace follows a change in how fast the device
     // drains, e.g. with its lighting turned up, within a few days.
     static readonly TimeSpan HalfLife = TimeSpan.FromDays(4);
+    const int DaysKept = 14;
     // Readings wobble by a point or two, or by a step on devices that report in steps; a bigger rise without
     // charging means the device was charged elsewhere.
     const int Jitter = 2;
@@ -33,6 +34,7 @@ sealed class Forecast(string? path)
     /// <summary>What's known about one device.</summary>
     internal sealed class History
     {
+        public DateTimeOffset FirstSeen { get; set; }
         public DateTimeOffset LastSeen { get; set; }
         public double Percent { get; set; }
         public bool Charging { get; set; }
@@ -47,18 +49,42 @@ sealed class Forecast(string? path)
         public double Charged { get; set; }
         public double ChargeHours { get; set; }
 
+        /// <summary>Hours in use (not charging) on each of the last two weeks' days, counted in 24 hours from <see cref="FirstSeen"/>.</summary>
+        public Dictionary<int, double> DailyUse { get; set; } = [];
+
+        /// <summary>The last two weeks' days Gearfuel was running, whether or not the device was used.</summary>
+        public HashSet<int> DaysWatched { get; set; } = [];
+
+        public int Day(DateTimeOffset time) => (int)((time - FirstSeen) / TimeSpan.FromDays(1));
+
         public double MinChange => Math.Max(Forecast.MinChange, 2 * Step);
     }
 
     readonly Dictionary<string, History> _devices = Load(path);
     DateTimeOffset _lastSave;
 
+    /// <summary>Notes that Gearfuel is running today, so a day a device isn't used counts as a day without use.</summary>
+    public void Watch(DateTimeOffset now)
+    {
+        foreach (var device in _devices.Values)
+            Watch(device, device.Day(now));
+    }
+
+    static void Watch(History device, int today)
+    {
+        if (!device.DaysWatched.Add(today)) return;
+        device.DaysWatched.RemoveWhere(day => day <= today - DaysKept);
+        foreach (var day in device.DailyUse.Keys.Where(day => day <= today - DaysKept).ToList())
+            device.DailyUse.Remove(day);
+    }
+
     /// <param name="step">How far apart the levels the device reports are.</param>
     public void Observe(string id, double percent, bool charging, DateTimeOffset now, double step = 1)
     {
         if (!_devices.TryGetValue(id, out var device))
         {
-            _devices[id] = new History { LastSeen = now, Percent = percent, Charging = charging, Step = step };
+            _devices[id] = device = new History { FirstSeen = now, LastSeen = now, Percent = percent, Charging = charging, Step = step };
+            Watch(device, 0);
             Save(now);
             return;
         }
@@ -66,6 +92,8 @@ sealed class Forecast(string? path)
         if (elapsed <= TimeSpan.Zero) return;
 
         device.Step = step;
+        var today = device.Day(now);
+        Watch(device, today);
         var keep = Math.Pow(0.5, elapsed / HalfLife);
         var keepUse = Fading(keep, device.Drained, device.UseHours, device.MinChange, MinUse.TotalHours);
         device.Drained *= keepUse;
@@ -89,6 +117,7 @@ sealed class Forecast(string? path)
             {
                 device.Drained -= change;
                 device.UseHours += elapsed.TotalHours;
+                device.DailyUse[today] = device.DailyUse.GetValueOrDefault(today) + elapsed.TotalHours;
             }
         }
         device.LastSeen = now;
@@ -123,6 +152,26 @@ sealed class Forecast(string? path)
         return new(TimeSpan.FromHours(percent * device.UseHours / device.Drained));
     }
 
+    /// <summary>
+    /// How long the hours of use left last at the device's usual use: its hours of use a day over the last two weeks'
+    /// whole days that Gearfuel ran, recent days counting most. Days the device wasn't used count as days without use,
+    /// so a device asleep for days shows the same as once it wakes; days the PC was off don't count.
+    /// </summary>
+    /// <returns>Null until the device has been used on a whole day.</returns>
+    public TimeLeft? AtYourPace(string id, TimeLeft useLeft, DateTimeOffset now)
+    {
+        if (!_devices.TryGetValue(id, out var device)) return null;
+        var today = device.Day(now);
+        double used = 0, weights = 0;
+        foreach (var day in device.DaysWatched.Where(day => day < today && day >= today - DaysKept))
+        {
+            var weight = Math.Pow(0.5, (today - day) / HalfLife.TotalDays);
+            used += weight * device.DailyUse.GetValueOrDefault(day);
+            weights += weight;
+        }
+        return used > 0 ? new(TimeSpan.FromDays(useLeft.Duration.TotalHours * weights / used), useLeft.AtLeast) : null;
+    }
+
     // Readings a minute apart add up to a hair under an hour, and once enough is learned, it fades no further than
     // the threshold.
     static bool Reached(double sum, double threshold) => sum >= threshold * 0.95;
@@ -134,8 +183,11 @@ sealed class Forecast(string? path)
             if (path is not null && File.Exists(path))
             {
                 // Files from before version 1.6 hold a different record, which reads as never seen; those start over.
-                // Those from before version 1.8 also hold the points lost each day, which are left out.
+                // Those from before version 1.8 also hold the points lost each day, which are left out; those from
+                // 1.8.0 and 1.8.1 don't say when a device was first seen, so its days count from when it was last seen.
                 var devices = JsonSerializer.Deserialize<Dictionary<string, History>>(File.ReadAllText(path)) ?? [];
+                foreach (var device in devices.Values.Where(d => d.FirstSeen == default))
+                    device.FirstSeen = device.LastSeen;
                 return devices.Where(d => d.Value.LastSeen != default).ToDictionary();
             }
         }

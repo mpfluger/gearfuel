@@ -85,7 +85,7 @@ sealed class TrayApp : ApplicationContext
             _listed = listed;
             UpdateIcon();
             _trayIcon.Text = Summary(_devices);
-            if (_card.Visible) _card.ShowNear(_hoverPoint, _devices);
+            if (_card.Visible) _card.ShowNear(_hoverPoint, _devices, _settings.DaysAtYourPace);
             // Shown as notifications, which wait while Focus Assist is on, e.g. during a full-screen game.
             foreach (var reminder in _reminders.Update(_devices))
                 if (_settings.ChargeReminders) _trayIcon.ShowNotification(reminder.Title, reminder.Text);
@@ -168,6 +168,7 @@ sealed class TrayApp : ApplicationContext
             new("Copy diagnostics", CopyDiagnostics),
             TrayMenuItem.Separator,
             new("Ring color", Submenu: [.. Enum.GetValues<RingColor>().Select(color => new TrayMenuItem(Name(color), () => SetRingColor(color), Checked: color == Theme.RingColor))]),
+            new("Days at your pace", () => Save(_settings with { DaysAtYourPace = !_settings.DaysAtYourPace }), Checked: _settings.DaysAtYourPace),
             new("Charge reminders", () => Save(_settings with { ChargeReminders = !_settings.ChargeReminders }), Checked: _settings.ChargeReminders),
             new("Start with Windows", () => StartWithWindows.Enabled = !StartWithWindows.Enabled, Checked: StartWithWindows.Enabled),
             TrayMenuItem.Separator,
@@ -220,7 +221,7 @@ sealed class TrayApp : ApplicationContext
         if (_menuOpen) return;
         _hoverPoint = Cursor.Position;
         if (!_card.Visible && DateTimeOffset.Now - _lastRefresh > HoverRefreshAfter) _ = RefreshAsync();
-        _card.ShowNear(_hoverPoint, _devices);
+        _card.ShowNear(_hoverPoint, _devices, _settings.DaysAtYourPace);
         _hoverTimer.Start();
     }
 

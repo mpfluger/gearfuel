@@ -28,6 +28,9 @@ sealed record DeviceStatus(string Id, string Name, int Percent, bool Charging, T
     /// <summary>The percentage is only roughly known: the device reports a few steps, or a voltage.</summary>
     public bool Approximate { get; init; }
 
+    /// <summary>How long the hours of use left last at the device's usual use; null while charging or unknown.</summary>
+    public TimeLeft? AtYourPace { get; init; }
+
     /// <summary>The percentage as the card and reminders show it, e.g. "~60%" for a rough one.</summary>
     public string Level => Approximate ? $"~{Percent}%" : $"{Percent}%";
 
@@ -55,6 +58,7 @@ sealed class DeviceTracker(Forecast forecast)
     /// <param name="connections">The HID collections present now; null when unknown.</param>
     public IReadOnlyList<DeviceStatus> Update(IReadOnlyList<BatteryReading> readings, DateTimeOffset now, IReadOnlySet<string>? connections = null)
     {
+        forecast.Watch(now);
         var elapsed = now - (_lastUpdate ?? now);
         _lastUpdate = now;
         if (elapsed > Asleep || elapsed < TimeSpan.Zero)
@@ -85,11 +89,12 @@ sealed class DeviceTracker(Forecast forecast)
             now - _awakeSince >= WakingUp && reading.Connection is { } connection && connections?.Contains(connection) == false;
 
         return _devices.Values
-            .Select(d => new DeviceStatus(
-                d.Reading.Id, d.Reading.Name, d.Reading.Percent, d.Reading.Charging,
-                forecast.Estimate(d.Reading.Id, d.Reading.Level, d.Reading.Charging),
-                d.Unanswered)
-            { Approximate = d.Reading.Approximate })
+            .Select(d => (d.Reading, d.Unanswered, Left: forecast.Estimate(d.Reading.Id, d.Reading.Level, d.Reading.Charging)))
+            .Select(d => new DeviceStatus(d.Reading.Id, d.Reading.Name, d.Reading.Percent, d.Reading.Charging, d.Left, d.Unanswered)
+            {
+                Approximate = d.Reading.Approximate,
+                AtYourPace = d.Left is { } left && !d.Reading.Charging ? forecast.AtYourPace(d.Reading.Id, left, now) : null,
+            })
             // Devices that need charging, then the rest, then charging ones. Within each, the one that runs out soonest
             // first: by hours of use left where known, otherwise by level.
             .OrderBy(d => d.Charging ? 2 : d.Low ? 0 : 1)

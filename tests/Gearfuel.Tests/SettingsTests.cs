@@ -9,7 +9,7 @@ public sealed class SettingsTests : IDisposable
     {
         File.WriteAllText(_path, """{"RingColor":"Purple"}""");
 
-        Assert.Equal(new Settings(RingColor.Purple, ChargeReminders: true), Settings.Load(_path));
+        Assert.Equal(new Settings(RingColor.Purple, ChargeReminders: true, DaysAtYourPace: true), Settings.Load(_path));
     }
 
     [Theory]
