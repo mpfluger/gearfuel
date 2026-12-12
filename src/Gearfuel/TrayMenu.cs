@@ -4,11 +4,12 @@ using System.Runtime.InteropServices;
 namespace Gearfuel;
 
 /// <param name="Click">Runs after the menu has closed.</param>
-sealed record TrayMenuItem(string Text, Action? Click = null, char? Icon = null, bool Checked = false, IReadOnlyList<TrayMenuItem>? Submenu = null)
+/// <param name="Enabled">False for a line that only informs, such as a device's level.</param>
+sealed record TrayMenuItem(string Text, Action? Click = null, char? Icon = null, bool Checked = false, IReadOnlyList<TrayMenuItem>? Submenu = null, bool Enabled = true)
 {
     public static readonly TrayMenuItem Separator = new("");
 
-    public bool IsSeparator => Click is null && Submenu is null;
+    public bool IsSeparator => Text.Length == 0;
 }
 
 /// <summary>
@@ -27,9 +28,10 @@ sealed unsafe partial class TrayMenu : NativeWindow, IDisposable
     // Windows 11 draws native menus in its own modern style already; owner-drawn rows would look out of place there.
     static readonly bool DrawsItems = Environment.OSVersion.Version.Build < 22000;
 
-    // Every item of the open menu and its submenus. An item's index here is its item data in measure and draw
-    // messages, and its index + 1 its command id.
+    // Every item of the open menu and its submenus. An item's index here is in its item data in measure and draw
+    // messages, and its index + 1 is its command id.
     readonly List<(TrayMenuItem Item, IReadOnlyList<TrayMenuItem> Siblings, int Position)> _entries = [];
+    readonly List<nint> _itemData = [];
     nint _background;
 
     public TrayMenu() => CreateHandle(new CreateParams());
@@ -53,13 +55,13 @@ sealed unsafe partial class TrayMenu : NativeWindow, IDisposable
         }
         finally
         {
-            DestroyMenu(menu); // and its submenus
+            Destroy(menu);
             DeleteObject(_background);
         }
         if (command > 0) _entries[command - 1].Item.Click?.Invoke();
     }
 
-    nint Build(IReadOnlyList<TrayMenuItem> items)
+    internal nint Build(IReadOnlyList<TrayMenuItem> items)
     {
         var menu = CreatePopupMenu();
         for (var position = 0; position < items.Count; position++)
@@ -67,9 +69,9 @@ sealed unsafe partial class TrayMenu : NativeWindow, IDisposable
             var item = items[position];
             var index = _entries.Count;
             _entries.Add((item, items, position));
-            var flags = (item.IsSeparator ? MfSeparator : 0) | (item.Checked ? MfChecked : 0) | (item.Submenu is null ? 0 : MfPopup);
+            var flags = (item.IsSeparator ? MfSeparator : 0) | (item.Checked ? MfChecked : 0) | (item.Enabled ? 0 : MfGrayed) | (item.Submenu is null ? 0 : MfPopup);
             var id = item.Submenu is { } submenu ? Build(submenu) : index + 1;
-            if (DrawsItems) AppendMenuW(menu, flags | MfOwnerDraw, id, index);
+            if (DrawsItems) AppendMenuW(menu, flags | MfOwnerDraw, id, Describe(item, index));
             else AppendMenuTextW(menu, flags, id, item.IsSeparator ? null : item.Text);
         }
         if (DrawsItems)
@@ -79,6 +81,29 @@ sealed unsafe partial class TrayMenu : NativeWindow, IDisposable
             SetMenuInfo(menu, ref info);
         }
         return menu;
+    }
+
+    // An owner-drawn item has no text of its own, so screen readers find its name in its item data, which starts with
+    // this signature, then the name; Gearfuel adds the item's index after that.
+    nint Describe(TrayMenuItem item, int index)
+    {
+        var data = (ItemData*)NativeMemory.AllocZeroed((nuint)(sizeof(ItemData) + (item.Text.Length + 1) * sizeof(char)));
+        _itemData.Add((nint)data);
+        data->Signature = MsaaMenuSignature;
+        data->TextLength = item.Text.Length;
+        data->Text = (char*)(data + 1);
+        item.Text.AsSpan().CopyTo(new Span<char>(data->Text, item.Text.Length));
+        data->Index = index;
+        return (nint)data;
+    }
+
+    static int IndexOf(nint itemData) => ((ItemData*)itemData)->Index;
+
+    internal void Destroy(nint menu)
+    {
+        DestroyMenu(menu); // and its submenus
+        foreach (var data in _itemData) NativeMemory.Free((void*)data);
+        _itemData.Clear();
     }
 
     protected override void WndProc(ref Message m)
@@ -94,7 +119,7 @@ sealed unsafe partial class TrayMenu : NativeWindow, IDisposable
                 Draw(draw);
                 // Windows draws a small triangle over submenu items after this; clipping the whole item away
                 // keeps the chevron drawn here, like the taskbar menu's.
-                if (_entries[(int)draw->ItemData].Item.Submenu is not null)
+                if (_entries[IndexOf(draw->ItemData)].Item.Submenu is not null)
                     ExcludeClipRect(draw->Dc, draw->Item.Left, draw->Item.Top, draw->Item.Right, draw->Item.Bottom);
                 m.Result = 1;
                 return;
@@ -117,7 +142,7 @@ sealed unsafe partial class TrayMenu : NativeWindow, IDisposable
 
     void Measure(MeasureItem* measure)
     {
-        var index = (int)measure->ItemData;
+        var index = IndexOf(measure->ItemData);
         var (item, siblings, _) = _entries[index];
         using var font = CreateFont();
         var widest = siblings.Max(i => TextRenderer.MeasureText(i.Text, font, Size.Empty, TextFormatFlags.NoPrefix).Width);
@@ -129,7 +154,7 @@ sealed unsafe partial class TrayMenu : NativeWindow, IDisposable
 
     void Draw(DrawItem* draw)
     {
-        var index = (int)draw->ItemData;
+        var index = IndexOf(draw->ItemData);
         var item = _entries[index].Item;
         using var g = Graphics.FromHdc(draw->Dc);
         var bounds = Rectangle.FromLTRB(draw->Item.Left, draw->Item.Top, draw->Item.Right, draw->Item.Bottom);
@@ -158,7 +183,7 @@ sealed unsafe partial class TrayMenu : NativeWindow, IDisposable
 
         using var font = CreateFont();
         var textBounds = Rectangle.FromLTRB(row.Left + S(TextIndent), row.Top, row.Right - S(RightPadding), row.Bottom);
-        TextRenderer.DrawText(g, item.Text, font, textBounds, Theme.Text, selected ? Theme.Hover : Theme.Background,
+        TextRenderer.DrawText(g, item.Text, font, textBounds, item.Enabled ? Theme.Text : Theme.SecondaryText, selected ? Theme.Hover : Theme.Background,
             TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine | TextFormatFlags.NoPrefix | TextFormatFlags.EndEllipsis);
     }
 
@@ -190,10 +215,21 @@ sealed unsafe partial class TrayMenu : NativeWindow, IDisposable
     public void Dispose() => DestroyHandle();
 
     const int WmMeasureItem = 0x2C, WmDrawItem = 0x2B, WmNull = 0x0;
-    const uint MfChecked = 0x8, MfPopup = 0x10, MfSeparator = 0x800, MfOwnerDraw = 0x100;
+    const uint MsaaMenuSignature = 0xAA0DF00D;
+    const uint MfGrayed = 0x1, MfChecked = 0x8, MfPopup = 0x10, MfSeparator = 0x800, MfOwnerDraw = 0x100;
     const uint TpmRightButton = 0x2, TpmBottomAlign = 0x20, TpmReturnCmd = 0x100;
     const uint MimBackground = 0x2, OdsSelected = 0x1;
     const int SmCxMenuCheck = 71;
+
+    // MSAAMENUINFO, then the item's index.
+    [StructLayout(LayoutKind.Sequential)]
+    struct ItemData
+    {
+        public uint Signature;
+        public int TextLength;
+        public char* Text;
+        public int Index;
+    }
 
     [StructLayout(LayoutKind.Sequential)]
     struct MeasureItem

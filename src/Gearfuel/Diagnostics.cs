@@ -15,6 +15,8 @@ static class Diagnostics
     const int ReportedLines = 30;
     static readonly Lock Gate = new();
     static string? _path;
+    // What is failing now, by what fails, as last reported.
+    static readonly Dictionary<string, string> Failing = [];
 
     public static string DefaultPath => Path.Combine(AppInfo.DataDirectory, "gearfuel.log");
 
@@ -25,6 +27,27 @@ static class Diagnostics
     {
         Trace.TraceWarning(problem);
         Note(problem);
+    }
+
+    /// <summary>
+    /// Reports a problem that may recur at every refresh, such as a device another app holds: once, and again only when
+    /// it changes or after <see cref="Cleared"/>, so it doesn't crowd out the rest of the log.
+    /// </summary>
+    /// <param name="what">What fails, e.g. a device's path; not logged.</param>
+    public static void ReportFailure(string what, string problem)
+    {
+        lock (Gate)
+        {
+            if (Failing.GetValueOrDefault(what) == problem) return;
+            Failing[what] = problem;
+        }
+        Report(problem);
+    }
+
+    /// <summary>What failed works again, so a new failure of it is reported.</summary>
+    public static void Cleared(string what)
+    {
+        lock (Gate) Failing.Remove(what);
     }
 
     public static void Note(string happening)

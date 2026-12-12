@@ -1,3 +1,6 @@
+using System.ComponentModel;
+using Gearfuel.Devices;
+
 namespace Gearfuel.Tests;
 
 // The log is one for the whole process, which other tests write problems to; these run apart from them.
@@ -35,11 +38,25 @@ public sealed class DiagnosticsTests : IDisposable
         Assert.Equal(Diagnostics.MaxLogLength + 1, new FileInfo(OldPath).Length);
     }
 
+    [Fact]
+    public async Task DeviceThatCantBeRead_DoesntHideTheOthers_AndIsLoggedOnce()
+    {
+        HidDevice held = new(@"\\?\HID#held", 0x054C, 0x09CC, "Wireless Controller", 1, 5, 64, 32, 0), free = held with { Path = @"\\?\HID#free" };
+        Task<IEnumerable<BatteryReading>> Read(HidDevice device) =>
+            device == held ? throw new Win32Exception(5) : Task.FromResult<IEnumerable<BatteryReading>>([new(device.Path, "DualShock 4", 50, false)]);
+
+        for (var refresh = 0; refresh < 3; refresh++)
+            Assert.Single(await EachDevice.ReadAsync([held, free], Read));
+
+        Assert.Single(File.ReadAllLines(_path), line => line.EndsWith("Couldn't read Wireless Controller (054C:09CC): Access is denied.", StringComparison.Ordinal));
+    }
+
     string OldPath => Path.ChangeExtension(_path, ".old.log");
 
     public void Dispose()
     {
         Diagnostics.LogTo(null);
+        Diagnostics.Cleared(@"\\?\HID#held");
         File.Delete(_path);
         File.Delete(OldPath);
     }

@@ -62,7 +62,8 @@ sealed partial record HidDevice(string Path, ushort VendorId, ushort ProductId, 
     static SafeFileHandle Open(string path, uint access, uint flags, bool throwOnError = true)
     {
         var handle = CreateFileW(path, access, FileShare.ReadWrite, 0, FileMode.Open, flags, 0);
-        if (handle.IsInvalid && throwOnError) throw new Win32Exception(Marshal.GetLastPInvokeError(), $"Cannot open {path}");
+        // Windows' own message, e.g. "Access is denied.": the path holds the device's address, and the log goes into public issues.
+        if (handle.IsInvalid && throwOnError) throw new Win32Exception(Marshal.GetLastPInvokeError());
         return handle;
     }
 

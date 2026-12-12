@@ -8,7 +8,8 @@ namespace Gearfuel.Tests;
 /// <param name="ChargingStatus">The battery feature's raw charging status code.</param>
 /// <param name="Level">Unified Battery's rough level: 8 full, 4 good, 2 low, 1 critical.</param>
 /// <param name="Millivolts">Battery Voltage's reading, whose flags are <paramref name="ChargingStatus"/>.</param>
-sealed record FakeHidppDevice(string Name, byte Percent, ushort BatteryFeature = 0x1004, byte ChargingStatus = 0, byte Level = 8, int Millivolts = 0)
+/// <param name="UnitId">Device Information's unit ID; 0 answers with an error, as some devices do.</param>
+sealed record FakeHidppDevice(string Name, byte Percent, ushort BatteryFeature = 0x1004, byte ChargingStatus = 0, byte Level = 8, int Millivolts = 0, uint UnitId = 0)
 {
     // A device's feature table: position = index. Root is always 0, the rest in a device-specific order.
     ushort[] Features => [0x0000, 0x0001, 0x0003, 0x0005, 0x1B04, BatteryFeature];
@@ -19,6 +20,7 @@ sealed record FakeHidppDevice(string Name, byte Percent, ushort BatteryFeature =
         {
             (0x0000, 0) => [(byte)Math.Max(0, Array.IndexOf(Features, (ushort)(parameters[0] << 8 | parameters[1])))],
             (0x0000, 1) => [4, 2, parameters[2]], // ping: protocol 4.2, echoing the ping byte
+            (0x0003, 0) when UnitId != 0 => [1, (byte)(UnitId >> 24), (byte)(UnitId >> 16), (byte)(UnitId >> 8), (byte)UnitId, 0, 0],
             (0x0005, 0) => [(byte)Name.Length],
             (0x0005, 1) => Encoding.ASCII.GetBytes(Name.PadRight(parameters[0] + 16).Substring(parameters[0], 16)),
             (0x1004, 1) => [Percent, Level, ChargingStatus, 0],

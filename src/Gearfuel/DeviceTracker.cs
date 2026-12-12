@@ -80,6 +80,7 @@ sealed class DeviceTracker(Forecast forecast)
                     _devices.Remove(moved);
             }
             _devices[reading.Id] = (reading, TimeSpan.Zero);
+            if (reading.FormerId is { } formerId) forecast.Adopt(formerId, reading.Id);
             forecast.Observe(reading.Id, reading.Level, reading.Charging, now, reading.Step);
         }
         foreach (var id in _devices.Where(d => d.Value.Reading.Connection is null && d.Value.Unanswered > ForgetAfter || IsGone(d.Value.Reading)).Select(d => d.Key).ToList())

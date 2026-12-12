@@ -62,6 +62,17 @@ public class DeviceTrackerTests
     }
 
     [Fact]
+    public void DeviceWithANewId_KeepsWhatWasLearnedUnderItsFormerOne()
+    {
+        for (var minute = 0; minute <= 120; minute++)
+            _tracker.Update([new("receiver-path#1", "PRO X TKL", 100 - 10 * minute / 120, false)], Start.AddMinutes(minute));
+
+        var device = _tracker.Update([new("logitech:1A2BDA3E", "PRO X TKL", 90, false) { FormerId = "receiver-path#1" }], Start.AddMinutes(121)).Single();
+
+        Assert.InRange(device.TimeLeft!.Value.Duration.TotalHours, 17, 19); // 5 points an hour, as learned before
+    }
+
+    [Fact]
     public void TheDeviceWithLeastUseLeftComesFirst_NotTheLowestLevel()
     {
         // Two hours of use: the mouse loses 5 points an hour, the keyboard 1.

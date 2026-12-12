@@ -5,18 +5,21 @@ on:
     tags: ["v*"]
 
 permissions:
-  contents: write
+  contents: write # the release
+  id-token: write # signing the provenance of the installer and packages
+  attestations: write
+  artifact-metadata: write
 
 jobs:
   release:
     runs-on: windows-latest
     env:
-      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
       REPO_URL: ${{ github.server_url }}/${{ github.repository }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0 # for the release notes, and MinVer reads the version from tags
+          persist-credentials: false # nothing after this pushes, so the token isn't left in .git/config
 
       - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
         with:
@@ -31,7 +34,10 @@ jobs:
       - name: Publish
         run: dotnet publish src/Gearfuel -c Release -r win-x64 --self-contained false -o publish
 
+      # Only the steps that talk to GitHub get its token, not restore, build or tests, which run packages' code.
       - name: Package
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           dotnet tool restore
           # The previous release lets Velopack build a small delta update.
@@ -40,7 +46,19 @@ jobs:
             --packTitle Gearfuel --packAuthors "Mark Pfluger" --icon src/Gearfuel/Gearfuel.ico `
             --framework net10.0-x64-desktop --shortcuts StartMenuRoot --noPortable --outputDir Releases
 
+      # Lets anyone check that a download was built here, from this tag: gh attestation verify <file> --repo <owner/repo>.
+      # The folder also holds the previous release, downloaded for the delta, which this run didn't build.
+      - name: Attest provenance
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-path: |
+            Releases/Gearfuel-win-Setup.exe
+            Releases/Gearfuel-${{ env.VERSION }}-full.nupkg
+            Releases/Gearfuel-${{ env.VERSION }}-delta.nupkg
+
       - name: Create GitHub release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           dotnet vpk upload github --repoUrl $env:REPO_URL --token $env:GH_TOKEN --outputDir Releases `
             --tag $env:GITHUB_REF_NAME --releaseName "Gearfuel $env:VERSION" --publish

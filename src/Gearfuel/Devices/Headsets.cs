@@ -32,24 +32,18 @@ sealed class Headsets : IBatterySource
 
     public async Task<IReadOnlyList<BatteryReading>> ReadAsync(IReadOnlyList<HidDevice> hidDevices)
     {
-        var readings = new List<BatteryReading>();
-        foreach (var hid in hidDevices)
+        return await EachDevice.ReadAsync(hidDevices.Where(hid => ModelOf(hid) is not null && hid.InputReportLength > 0 && hid.OutputReportLength > 0), async hid =>
         {
-            var model = Models.FirstOrDefault(m => m.VendorId == hid.VendorId && m.ProductIds.Contains(hid.ProductId) && m.UsagePage == hid.UsagePage && m.Usage == hid.Usage);
-            if (model is null || hid.InputReportLength == 0 || hid.OutputReportLength == 0) continue;
-            try
-            {
-                await using var stream = hid.OpenStream();
-                if (await model.ReadAsync(Asker(stream, hid)) is { } battery)
-                    readings.Add(new(hid.Path, hid.ProductName is { Length: > 0 } name ? name : model.Name, battery.Percent, battery.Charging) { Step = battery.Step, Approximate = battery.Approximate, Connection = hid.Path });
-            }
-            catch (IOException e)
-            {
-                Diagnostics.Report($"{model.Name} failed: {e.Message}");
-            }
-        }
-        return readings;
+            var model = ModelOf(hid)!;
+            await using var stream = hid.OpenStream();
+            return await model.ReadAsync(Asker(stream, hid)) is { } battery
+                ? [new(hid.Path, hid.ProductName is { Length: > 0 } name ? name : model.Name, battery.Percent, battery.Charging) { Step = battery.Step, Approximate = battery.Approximate, Connection = hid.Path }]
+                : [];
+        });
     }
+
+    static Model? ModelOf(HidDevice hid) =>
+        Models.FirstOrDefault(m => m.VendorId == hid.VendorId && m.ProductIds.Contains(hid.ProductId) && m.UsagePage == hid.UsagePage && m.Usage == hid.Usage);
 
     static Ask Asker(Stream stream, HidDevice hid) => async (request, answers) =>
     {

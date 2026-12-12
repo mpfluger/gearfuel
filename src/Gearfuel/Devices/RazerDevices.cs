@@ -20,9 +20,7 @@ sealed class RazerDevices : IBatterySource
 
     public async Task<IReadOnlyList<BatteryReading>> ReadAsync(IReadOnlyList<HidDevice> hidDevices)
     {
-        var readings = new List<BatteryReading>();
-        var devices = hidDevices.Where(d => d.VendorId == Razer && d.FeatureReportLength == ReportLength);
-        foreach (var device in devices)
+        var readings = await EachDevice.ReadAsync(hidDevices.Where(d => d.VendorId == Razer && d.FeatureReportLength == ReportLength), async device =>
         {
             using var handle = device.OpenForFeatures();
             foreach (var transactionId in TransactionIds)
@@ -33,10 +31,10 @@ sealed class RazerDevices : IBatterySource
                 var charging = await QueryAsync(handle, transactionId, PowerClass, GetCharging, 2) is [_, 1, ..];
                 // A mouse charging over its cable shows up as a second device; the serial ties both to one.
                 var serial = Serial(await QueryAsync(handle, transactionId, InfoClass, GetSerial, SerialLength));
-                readings.Add(new(serial is null ? device.Path : $"razer:{serial}", device.ProductName, level * 100 / 255, charging) { Level = level * 100.0 / 255, Step = 100.0 / 255, Connection = device.Path });
-                break;
+                return [new BatteryReading(serial is null ? device.Path : $"razer:{serial}", device.ProductName, level * 100 / 255, charging) { Level = level * 100.0 / 255, Step = 100.0 / 255, Connection = device.Path }];
             }
-        }
+            return [];
+        });
         // Some devices answer on more than one collection; the serial tells those apart from two of the same model.
         return readings.DistinctBy(r => r.Id).ToList();
     }

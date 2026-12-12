@@ -22,6 +22,8 @@ sealed class Forecast(string? path)
     // drains, e.g. with its lighting turned up, within a few days.
     static readonly TimeSpan HalfLife = TimeSpan.FromDays(4);
     const int DaysKept = 14;
+    // A device unseen this long is gone, or relearned soon enough; its history would otherwise stay for good.
+    static readonly TimeSpan ForgetAfter = TimeSpan.FromDays(90);
     // Readings wobble by a point or two, or by a step on devices that report in steps; a bigger rise without
     // charging means the device was charged elsewhere.
     const int Jitter = 2;
@@ -63,9 +65,14 @@ sealed class Forecast(string? path)
     readonly Dictionary<string, History> _devices = Load(path);
     DateTimeOffset _lastSave;
 
-    /// <summary>Notes that Gearfuel is running today, so a day a device isn't used counts as a day without use.</summary>
+    /// <summary>
+    /// Notes that Gearfuel is running today, so a day a device isn't used counts as a day without use; and forgets
+    /// devices not seen for months.
+    /// </summary>
     public void Watch(DateTimeOffset now)
     {
+        foreach (var id in _devices.Where(d => now - d.Value.LastSeen > ForgetAfter).Select(d => d.Key).ToList())
+            _devices.Remove(id);
         foreach (var device in _devices.Values)
             Watch(device, device.Day(now));
     }
@@ -76,6 +83,12 @@ sealed class Forecast(string? path)
         device.DaysWatched.RemoveWhere(day => day <= today - DaysKept);
         foreach (var day in device.DailyUse.Keys.Where(day => day <= today - DaysKept).ToList())
             device.DailyUse.Remove(day);
+    }
+
+    /// <summary>Moves what's known about a device to a new id, unless that id has a history already.</summary>
+    public void Adopt(string formerId, string id)
+    {
+        if (!_devices.ContainsKey(id) && _devices.Remove(formerId, out var history)) _devices[id] = history;
     }
 
     /// <param name="step">How far apart the levels the device reports are.</param>

@@ -17,6 +17,9 @@ record BatteryReading(string Id, string Name, int Percent, bool Charging)
     /// off, a receiver unplugged), unlike a device that's just asleep behind a receiver that's still there.
     /// </summary>
     public string? Connection { get; init; }
+
+    /// <summary>The id an earlier version knew the device by, whose history it takes over.</summary>
+    public string? FormerId { get; init; }
 }
 
 /// <summary>Finds the devices of one kind and reads the batteries of those that answer.</summary>

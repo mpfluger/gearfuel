@@ -15,7 +15,7 @@ sealed class LogitechDevices : IBatterySource
 
     const byte LongReport = 0x11, ReportLength = 20;
     const byte SoftwareId = 0x0B; // tags our requests, so replies to G HUB's can be told apart
-    const ushort DeviceNameFeature = 0x0005, BatteryStatusFeature = 0x1000, BatteryVoltageFeature = 0x1001, UnifiedBatteryFeature = 0x1004;
+    const ushort DeviceInformationFeature = 0x0003, DeviceNameFeature = 0x0005, BatteryStatusFeature = 0x1000, BatteryVoltageFeature = 0x1001, UnifiedBatteryFeature = 0x1004;
     // A rough level comes in steps of up to 40 points; a voltage dips under load, so it wobbles by a few.
     const int RoughStep = 40, VoltageStep = 3;
 
@@ -36,19 +36,17 @@ sealed class LogitechDevices : IBatterySource
     readonly Dictionary<string, (byte[] Slots, DateTimeOffset Probed)> _knownSlots = [];
 
     /// <param name="Step">How far apart the levels the device reports are.</param>
-    internal sealed record Battery(byte Device, string? Name, int Percent, bool Charging, int Step = 1)
+    /// <param name="UnitId">The device's own serial, the same through any receiver, port or cable.</param>
+    internal sealed record Battery(byte Device, string? Name, int Percent, bool Charging, int Step = 1, string? UnitId = null)
     {
         public bool Approximate => Step > 1;
     }
 
     public async Task<IReadOnlyList<BatteryReading>> ReadAsync(IReadOnlyList<HidDevice> hidDevices)
     {
-        var readings = new List<BatteryReading>();
-        foreach (var hid in hidDevices)
+        // HID++ long reports have their own vendor-defined collection.
+        var readings = await EachDevice.ReadAsync(hidDevices.Where(hid => hid is { VendorId: Logitech, UsagePage: 0xFF00, Usage: 0x02 }), async hid =>
         {
-            // HID++ long reports have their own vendor-defined collection.
-            if (hid.VendorId != Logitech || hid.UsagePage != 0xFF00 || hid.Usage != 0x02) continue;
-
             var now = DateTimeOffset.Now;
             var receiver = Receivers.Contains(hid.ProductId);
             var known = _knownSlots.GetValueOrDefault(hid.Path);
@@ -58,10 +56,22 @@ sealed class LogitechDevices : IBatterySource
             await using var stream = hid.OpenStream();
             var batteries = await ReadAsync(stream, candidates);
             if (probe) _knownSlots[hid.Path] = (batteries.Select(b => b.Device).ToArray(), now);
-            foreach (var battery in batteries)
-                readings.Add(new($"{hid.Path}#{battery.Device}", battery.Name ?? hid.ProductName, battery.Percent, battery.Charging) { Step = battery.Step, Approximate = battery.Approximate, Connection = hid.Path });
-        }
-        return readings;
+            return batteries.Select(battery =>
+            {
+                // Receivers have no serial number, so their path changes with the USB port; before version 1.10 it
+                // named their devices, whose history the unit ID now takes over.
+                var pathId = $"{hid.Path}#{battery.Device}";
+                return new BatteryReading(battery.UnitId is { } unit ? $"logitech:{unit}" : pathId, battery.Name ?? hid.ProductName, battery.Percent, battery.Charging)
+                {
+                    Step = battery.Step,
+                    Approximate = battery.Approximate,
+                    Connection = hid.Path,
+                    FormerId = battery.UnitId is null ? null : pathId,
+                };
+            });
+        });
+        // A device on its cable may still answer through its receiver too.
+        return readings.DistinctBy(r => r.Id).ToList();
     }
 
     /// <summary>Reads the devices among <paramref name="candidates"/> that answer on a stream of HID++ long reports.</summary>
@@ -71,7 +81,7 @@ sealed class LogitechDevices : IBatterySource
         foreach (var device in await OnlineAsync(stream, candidates))
         {
             if (await ReadBatteryAsync(stream, device) is (var percent, var charging, var step))
-                batteries.Add(new(device, await ReadNameAsync(stream, device), percent, charging, step));
+                batteries.Add(new(device, await ReadNameAsync(stream, device), percent, charging, step, await ReadUnitIdAsync(stream, device)));
         }
         return batteries;
     }
@@ -129,6 +139,12 @@ sealed class LogitechDevices : IBatterySource
             name.Append(Encoding.ASCII.GetString(chunk, 0, Math.Min(chunk.Length, length - name.Length)));
         return name.ToString();
     }
+
+    // Device information: an entity count, then the four-byte unit ID, as Solaar reads it.
+    static async Task<string?> ReadUnitIdAsync(Stream stream, byte device) =>
+        await CallAsync(stream, device, DeviceInformationFeature, function: 0) is [_, var a, var b, var c, var d, ..] && (a | b | c | d) != 0
+            ? $"{a:X2}{b:X2}{c:X2}{d:X2}"
+            : null;
 
     static async Task<byte[]?> CallAsync(Stream stream, byte device, ushort featureId, byte function) =>
         await FeatureIndexAsync(stream, device, featureId) is byte feature ? await SendAsync(stream, device, feature, function) : null;

@@ -32,12 +32,12 @@ Tested with a Razer DeathAdder V3 HyperSpeed and a Logitech PRO X TKL on their r
 
 - The icon has up to two rings: outside, the device that needs charging soonest (the fewest hours of use left once Gearfuel knows its pace, otherwise the lowest level); inside, the next one. A full ring is a full battery; with no devices found, both rings are empty.
 - **Red**: less than 2 hours of use left, or 20% or less. **Green**: charging. **Gray**: no answer for 15 minutes, usually because it's asleep; it keeps its last level and time left. A device goes away when its connection does, like a controller switched off or a receiver unplugged. Bluetooth devices and Xbox controllers, whose connection Gearfuel can't see, go away after an hour without an answer.
-- Hover the icon for every device, with its hours of use left: how long it lasts while you use it, whether that's all day or once a week (*40h*). Gearfuel learns this from about an hour of use; a device that has barely drained yet shows how long it lasts at least (*100h+*). Time asleep or switched off doesn't count, nor does what's lost meanwhile; recent use counts most, and charging doesn't reset what Gearfuel has learned. While charging, it shows the time until full.
-- Next to it, how long that lasts at your pace (*3w*): the hours of use left divided by how many hours a day you use the device, over the last two weeks' days the PC was on, recent days counting most. It shows once a device has been used on a whole day. Red, the order and reminders go by the hours of use alone. To hide it, turn off *Days at your pace* in the icon's menu.
+- Hover the icon for every device, with its hours of use left: how long it lasts while you use it, whether that's all day or once a week (*40h*). Gearfuel learns this from about an hour of use; a device that has barely drained yet shows how long it lasts at least (*100h+*). While charging, it shows the time until full.
+- Next to it, how long that lasts at your pace (*3w*), once a device has been used on a whole day. Red, the order and reminders go by the hours of use alone. To hide it, turn off *Days at your pace* in the icon's menu.
 - When a device turns red, Gearfuel reminds you to charge it once you pause, e.g. when a controller is switched off, and says when a charging one is full. Windows' Focus Assist can hold them back while you play.
 - Readings refresh every minute, right away when a device is plugged in, removed or connects, after waking or unlocking, and when you hover the icon.
-- Click the icon for *Ring color*, *Days at your pace*, *Charge reminders*, *Start with Windows*, *Copy diagnostics* (what Gearfuel sees and the end of its log, for an issue; the log, of when it started and exited and any problems, is in `%LOCALAPPDATA%\Gearfuel\gearfuel.log`) and *Exit*. Rings are white or black like other tray icons, or your Windows accent color, blue, purple, pink or yellow. An accent that could be mistaken for red, green or gray falls back to white or black.
-- Screen readers announce every device's level on the icon. With the keyboard, press Win+B, move to the icon with the arrow keys, and press Enter for the menu.
+- Click the icon for each device on a line of its own, and for *Ring color*, *Days at your pace*, *Charge reminders*, *Start with Windows*, *Copy diagnostics* (what Gearfuel sees and the end of its log, for an issue; the log, of when it started and exited and any problems, is in `%LOCALAPPDATA%\Gearfuel\gearfuel.log`) and *Exit*. Rings are white or black like other tray icons, or your Windows accent color, blue, purple, pink or yellow. An accent that could be mistaken for red, green or gray falls back to white or black.
+- Screen readers announce every device's level on the icon, and read each device's line in the menu, with its time left. With the keyboard, press Win+B, move to the icon with the arrow keys, and press Enter for the menu.
 
 Everything runs locally. The only network access is a daily check for updates on GitHub.
 
@@ -50,7 +50,7 @@ dotnet test
 dotnet run --project src/Gearfuel
 ```
 
-Pushing a `v*` tag builds the installer and publishes a release.
+CI also checks formatting, so run `dotnet format` before pushing. Pushing a `v*` tag builds the installer and publishes a release, with a signed attestation of where it was built (see [SECURITY.md](SECURITY.md)).
 
 ## How it works
 
@@ -64,6 +64,8 @@ Windows only knows the battery level of some Bluetooth devices. For everything e
 - **Headsets**: vendor-specific requests, as documented by [HeadsetControl](https://github.com/Sapd/HeadsetControl).
 
 The tests check each protocol against byte sequences captured from real devices, or against a simulated Logitech receiver.
+
+Time left comes from how fast each device's level drops while it answers. Idle mice and keyboards fall asleep and controllers are switched off, so neither the time asleep nor what's lost meanwhile counts. Recent use counts most, and charging doesn't reset what's learned. Days at your pace divide the hours of use left by the device's hours of use a day, over the last two weeks' days the PC was on: a day the device wasn't used counts as a day without use. What Gearfuel learns stays on your PC, in `%LOCALAPPDATA%\Gearfuel\forecast.json`; a device not seen for 90 days is forgotten.
 
 ## Known limitations
 

@@ -221,7 +221,10 @@ public class ForecastTests
         {
             Use(new Forecast(path), "pad", Start, TimeSpan.FromHours(1), 100, 94);
 
-            AssertAbout(TimeSpan.FromHours(94 / 6.0), new Forecast(path).Estimate("pad", 94, charging: false));
+            var restarted = new Forecast(path);
+            var left = restarted.Estimate("pad", 94, charging: false);
+            AssertAbout(TimeSpan.FromHours(94 / 6.0), left);
+            AssertAbout(TimeSpan.FromDays(94 / 6.0), restarted.AtYourPace("pad", left!.Value, Start.AddDays(1))); // an hour a day
         }
         finally
         {
@@ -282,6 +285,18 @@ public class ForecastTests
         {
             File.Delete(path);
         }
+    }
+
+    [Fact]
+    public void DeviceUnseenForMonths_IsForgotten()
+    {
+        var end = Use(_forecast, "pad", Start, TimeSpan.FromHours(2), 100, 90);
+
+        _forecast.Watch(end.AddDays(89));
+        Assert.NotNull(_forecast.Estimate("pad", 90, charging: false));
+
+        _forecast.Watch(end.AddDays(91));
+        Assert.Null(_forecast.Estimate("pad", 90, charging: false));
     }
 
     [Fact]

@@ -18,18 +18,14 @@ sealed class PlayStationControllers : IBatterySource
 
     static readonly TimeSpan Timeout = TimeSpan.FromSeconds(1);
 
-    public async Task<IReadOnlyList<BatteryReading>> ReadAsync(IReadOnlyList<HidDevice> hidDevices)
-    {
-        var readings = new List<BatteryReading>();
-        foreach (var device in hidDevices)
+    public async Task<IReadOnlyList<BatteryReading>> ReadAsync(IReadOnlyList<HidDevice> hidDevices) =>
+        await EachDevice.ReadAsync(hidDevices.Where(d => d.VendorId == Sony && Models.ContainsKey(d.ProductId)), async device =>
         {
-            if (device.VendorId != Sony || !Models.TryGetValue(device.ProductId, out var model)) continue;
-
-            if (await ReadBatteryAsync(device, isDualSense: model.StartsWith("DualSense")) is (var percent, var charging, var step))
-                readings.Add(new(device.Path, model, percent, charging) { Step = step, Connection = device.Path });
-        }
-        return readings;
-    }
+            var model = Models[device.ProductId];
+            return await ReadBatteryAsync(device, isDualSense: model.StartsWith("DualSense", StringComparison.Ordinal)) is (var percent, var charging, var step)
+                ? [new(device.Path, model, percent, charging) { Step = step, Connection = device.Path }]
+                : [];
+        });
 
     static async Task<(int Percent, bool Charging, double Step)?> ReadBatteryAsync(HidDevice device, bool isDualSense)
     {

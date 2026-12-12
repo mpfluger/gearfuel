@@ -89,6 +89,14 @@ public class LogitechDevicesTests
     }
 
     [Fact]
+    public async Task UnitId_NamesTheDevice_WhicheverReceiverOrPortItIsOn()
+    {
+        var receiver = new FakeHidppReceiver(new() { [3] = new("PRO X TKL", 82, UnitId: 0x1A2BDA3E) });
+
+        Assert.Equal([new Battery(3, "PRO X TKL", 82, false, UnitId: "1A2BDA3E")], await LogitechDevices.ReadAsync(receiver, LogitechDevices.ReceiverSlots));
+    }
+
+    [Fact]
     public async Task DirectlyConnectedDevice_IsReadAtItsOwnIndex()
     {
         var device = new FakeHidppReceiver(new() { [LogitechDevices.DirectDevice] = new("G502 X PLUS", 31) });

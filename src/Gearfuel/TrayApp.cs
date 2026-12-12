@@ -79,6 +79,7 @@ sealed class TrayApp : ApplicationContext
             var readings = await Task.WhenAll(_sources.Select(source => ReadAsync(source, hidDevices)));
             _lastRefresh = DateTimeOffset.Now;
             _devices = _tracker.Update(readings.SelectMany(r => r).ToList(), _lastRefresh, hidDevices.Select(h => h.Path).ToHashSet());
+            Diagnostics.Cleared(nameof(RefreshAsync));
             // Devices coming and going, logged so a problem can be matched to, say, a controller switched on.
             var listed = string.Join(", ", _devices.Select(d => d.Name).Order());
             if (listed != _listed) Diagnostics.Note($"Devices: {(listed.Length > 0 ? listed : "none")}");
@@ -93,7 +94,7 @@ sealed class TrayApp : ApplicationContext
         catch (Exception e)
         {
             // Refreshes run unobserved, so this is the only place a failure can still be seen: in Copy diagnostics.
-            Diagnostics.Report($"Refresh failed: {e}");
+            Diagnostics.ReportFailure(nameof(RefreshAsync), $"Refresh failed: {e}");
         }
         finally
         {
@@ -110,13 +111,16 @@ sealed class TrayApp : ApplicationContext
     // Sources block on device I/O, so they run off the UI thread; one failing must not hide the others.
     static async Task<IReadOnlyList<BatteryReading>> ReadAsync(IBatterySource source, IReadOnlyList<HidDevice> hidDevices)
     {
+        var name = source.GetType().Name;
         try
         {
-            return await Task.Run(() => source.ReadAsync(hidDevices));
+            var readings = await Task.Run(() => source.ReadAsync(hidDevices));
+            Diagnostics.Cleared(name);
+            return readings;
         }
         catch (Exception e)
         {
-            Diagnostics.Report($"{source.GetType().Name} failed: {e}");
+            Diagnostics.ReportFailure(name, $"{name} failed: {e}");
             return [];
         }
     }
@@ -133,6 +137,20 @@ sealed class TrayApp : ApplicationContext
         devices.Count == 0
             ? "Gearfuel: no devices with a battery found"
             : "Gearfuel: " + string.Join("; ", devices.Select(d => $"{d.Name} {(d.Approximate ? "about " : "")}{d.Percent}%{(d.Charging ? ", charging" : d.Low ? ", low" : "")}"));
+
+    /// <summary>A device as the menu lists it, e.g. "DualShock 4: 37%, 1h of use, 3w at your pace".</summary>
+    internal static string MenuLine(DeviceStatus device, bool showsPace)
+    {
+        var details = device switch
+        {
+            { Charging: true, Percent: >= 100 } => ", full",
+            { Charging: true, TimeLeft: { } left } => $", full in {TimeText.Short(left.Duration)}",
+            { Charging: true } => ", charging",
+            { TimeLeft: not null } => $", {HoverCard.TimeColumn(device)} of use{(showsPace && device.AtYourPace is not null ? $", {HoverCard.PaceColumn(device)} at your pace" : "")}",
+            _ => "",
+        };
+        return $"{device.Name}: {device.Level}{details}";
+    }
 
     void OnPowerModeChanged(object? sender, PowerModeChangedEventArgs e)
     {
@@ -162,8 +180,14 @@ sealed class TrayApp : ApplicationContext
 
         HideCard();
         _menuOpen = true;
+        // Each device as a line of its own, for keyboard and screen reader users, whom the card doesn't reach.
+        IEnumerable<TrayMenuItem> devices = _devices.Count > 0
+            ? _devices.Select(d => new TrayMenuItem(MenuLine(d, _settings.DaysAtYourPace), Enabled: false))
+            : [new("No devices with a battery found", Enabled: false)];
         _menu.Show(Cursor.Position,
         [
+            .. devices,
+            TrayMenuItem.Separator,
             new($"Gearfuel {AppInfo.Version}", () => Process.Start(new ProcessStartInfo(AppInfo.RepositoryUrl) { UseShellExecute = true })),
             new("Copy diagnostics", CopyDiagnostics),
             TrayMenuItem.Separator,
