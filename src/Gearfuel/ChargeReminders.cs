@@ -56,7 +56,7 @@ sealed class ChargeReminders
     static string Outlook(DeviceStatus device) => device.TimeLeft switch
     {
         { AtLeast: true } left => $", at least {TimeText.Hours(left.Duration)} of use",
-        { } left => $", about {TimeText.Hours(left.Duration)} of use",
+        { } left => $", {TimeText.Hours(left.Duration)} of use",
         null => "",
     };
 }

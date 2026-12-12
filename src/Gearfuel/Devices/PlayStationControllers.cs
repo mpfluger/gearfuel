@@ -2,7 +2,7 @@ namespace Gearfuel.Devices;
 
 /// <summary>
 /// DualShock 4 and DualSense controllers over USB or Bluetooth, read from their input reports
-/// (layouts as in the Linux hid-playstation driver).
+/// (layouts as in the Linux hid-playstation driver; the DualShock 4's levels as DS4Windows reads them).
 /// </summary>
 sealed class PlayStationControllers : IBatterySource
 {
@@ -25,13 +25,13 @@ sealed class PlayStationControllers : IBatterySource
         {
             if (device.VendorId != Sony || !Models.TryGetValue(device.ProductId, out var model)) continue;
 
-            if (await ReadBatteryAsync(device, isDualSense: model.StartsWith("DualSense")) is (var percent, var charging))
-                readings.Add(new(device.Path, model, percent, charging) { Step = 10, Connection = device.Path });
+            if (await ReadBatteryAsync(device, isDualSense: model.StartsWith("DualSense")) is (var percent, var charging, var step))
+                readings.Add(new(device.Path, model, percent, charging) { Step = step, Connection = device.Path });
         }
         return readings;
     }
 
-    static async Task<(int Percent, bool Charging)?> ReadBatteryAsync(HidDevice device, bool isDualSense)
+    static async Task<(int Percent, bool Charging, double Step)?> ReadBatteryAsync(HidDevice device, bool isDualSense)
     {
         // Paths of Bluetooth HID devices contain the HID service UUID.
         var bluetooth = device.Path.Contains("{00001124-", StringComparison.OrdinalIgnoreCase);
@@ -57,8 +57,8 @@ sealed class PlayStationControllers : IBatterySource
         }
     }
 
-    /// <returns>Null for reports that carry no battery status.</returns>
-    internal static (int Percent, bool Charging)? ParseBattery(ReadOnlySpan<byte> report, bool bluetooth, bool isDualSense)
+    /// <returns>Null for reports that carry no battery status; otherwise also how far apart the levels are.</returns>
+    internal static (int Percent, bool Charging, double Step)? ParseBattery(ReadOnlySpan<byte> report, bool bluetooth, bool isDualSense)
     {
         int? statusOffset = (report[0], bluetooth, isDualSense) switch
         {
@@ -70,12 +70,19 @@ sealed class PlayStationControllers : IBatterySource
         };
         if (statusOffset is not int offset) return null;
 
-        // Charging includes full while still on the cable, as Linux reads it: the DualShock 4 reports the cable and
-        // the level (10 or 11 when full), the DualSense a state (1 charging, 2 full).
+        // Charging includes full while still on the cable, as Linux reads it.
         var status = report[offset];
-        var level = status & 0x0F; // tenths of a full charge
-        var state = status >> 4;
-        var charging = isDualSense ? state is 1 or 2 : (status & 0x10) != 0;
-        return (isDualSense && state == 2 ? 100 : Math.Min(level * 10 + 5, 100), charging);
+        var level = status & 0x0F;
+        if (isDualSense)
+        {
+            // Tenths, and a state: 1 charging, 2 full.
+            var state = status >> 4;
+            return (state == 2 ? 100 : Math.Min(level * 10 + 5, 100), state is 1 or 2, 10);
+        }
+        // The DualShock 4 counts elevenths on the cable and eighths on battery: a full controller reports 11 while on
+        // the cable and 8 once unplugged, so it reads full either way.
+        var cable = (status & 0x10) != 0;
+        var levels = cable ? 11 : 8;
+        return (Math.Min(level * 100 / levels, 100), cable, 100.0 / levels);
     }
 }

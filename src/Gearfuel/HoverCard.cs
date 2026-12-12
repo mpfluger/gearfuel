@@ -130,7 +130,7 @@ sealed partial class HoverCard : Form
         { TimeLeft: { } left, Charging: true } => $"full in {TimeText.Short(left.Duration)}",
         // A floor only says "plenty" beyond a point, and stays short that way.
         { TimeLeft: { AtLeast: true } left } => $"{TimeText.Hours(TimeSpan.FromHours(Math.Min(left.Duration.TotalHours, 100)))}+ use",
-        { TimeLeft: { } left } => $"~{TimeText.Hours(left.Duration)} use",
+        { TimeLeft: { } left } => $"{TimeText.Hours(left.Duration)} use",
     };
 
     int Scale(int pixels) => (int)Math.Round(pixels * DeviceDpi / 96f);

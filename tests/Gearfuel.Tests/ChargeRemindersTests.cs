@@ -13,7 +13,7 @@ public class ChargeRemindersTests
 
         var reminder = Assert.Single(_reminders.Update([Pad(15, awake: false)]));
         Assert.Equal("Charge your DualShock 4", reminder.Title);
-        Assert.Equal("15% left, about 2h of use.", reminder.Text);
+        Assert.Equal("15% left, 2h of use.", reminder.Text);
     }
 
     [Fact]
@@ -21,7 +21,7 @@ public class ChargeRemindersTests
     {
         var pad = new DeviceStatus("pad1", "DualShock 4", 35, false, new TimeLeft(TimeSpan.FromHours(1.8)), TimeSpan.FromMinutes(3));
 
-        Assert.Equal("35% left, about 1h of use.", Assert.Single(_reminders.Update([pad])).Text);
+        Assert.Equal("35% left, 1h of use.", Assert.Single(_reminders.Update([pad])).Text);
     }
 
     [Fact]
@@ -91,7 +91,7 @@ public class ChargeRemindersTests
 
         static DeviceStatus DualShock4(byte status)
         {
-            var (percent, charging) = PlayStationControllers.ParseBattery(PlayStationControllersTests.Report(0x01, statusOffset: 30, status), bluetooth: false, isDualSense: false)!.Value;
+            var (percent, charging, _) = PlayStationControllers.ParseBattery(PlayStationControllersTests.Report(0x01, statusOffset: 30, status), bluetooth: false, isDualSense: false)!.Value;
             return new("pad1", "DualShock 4", percent, charging, null, TimeSpan.Zero);
         }
     }
