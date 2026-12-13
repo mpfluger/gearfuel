@@ -6,11 +6,12 @@ namespace Gearfuel.Tests;
 
 public class TrayMenuTests
 {
+    // On Windows 10, Gearfuel draws the items itself, which leaves them without text unless it supplies their names.
     [Fact]
     public void Items_AreNamedForScreenReaders()
     {
         using var trayMenu = new TrayMenu();
-        var menu = trayMenu.Build([new("Gearfuel 1.17.0", Enabled: false), TrayMenuItem.Separator, new("Exit", () => { })]);
+        var menu = trayMenu.Build([new("DualShock 4: 37%, 1h of use", Enabled: false), TrayMenuItem.Separator, new("Exit", () => { })]);
         using var window = new Form();
         // Screen readers' view of a menu is read here through a menu bar holding it, as an open popup isn't at hand.
         var bar = CreateMenu();
@@ -22,14 +23,14 @@ public class TrayMenuTests
             Marshal.ThrowExceptionForHR(AccessibleObjectFromWindow(window.Handle, ObjIdMenu, ref iid, out var menuBar));
             var items = (IAccessible)((IAccessible)((IAccessible)menuBar).get_accChild(1)).get_accChild(1);
 
-            Assert.Equal(["Gearfuel 1.17.0", null, "Exit"], Enumerable.Range(1, items.accChildCount).Select(i => items.get_accName(i)).ToArray());
+            Assert.Equal(["DualShock 4: 37%, 1h of use", null, "Exit"], Enumerable.Range(1, items.accChildCount).Select(i => items.get_accName(i)).ToArray());
         }
         finally
         {
             SetMenu(window.Handle, 0);
             RemoveMenu(bar, 0, MfByPosition); // the menu itself goes as the tray menu does
             DestroyMenu(bar);
-            TrayMenu.Destroy(menu);
+            trayMenu.Destroy(menu);
         }
     }
 
