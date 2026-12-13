@@ -148,6 +148,37 @@ sealed class TrayApp : ApplicationContext
         var previous = _trayIcon.Icon;
         _trayIcon.Icon = RingIcon.Render(_devices);
         previous.Dispose();
+        _trayIcon.Tooltip = Tooltip(_devices);
+    }
+
+    /// <summary>
+    /// The icon's tooltip, as Windows' own battery and volume icons show their state on hover: every device as on the
+    /// card, most urgent first, e.g. "DualShock 4: 25%, 58m", as many as fit, then how many more there are.
+    /// </summary>
+    internal static string Tooltip(IReadOnlyList<DeviceStatus> devices)
+    {
+        const string name = "Gearfuel";
+        if (devices.Count == 0) return $"{name}\n{Flyout.NoDevices}";
+        var lines = devices.Select(TooltipLine).ToList();
+        for (var shown = lines.Count; ; shown--)
+        {
+            var more = lines.Count - shown;
+            var text = string.Join("\n", [name, .. lines.Take(shown), .. more > 0 ? [$"and {more} more"] : Array.Empty<string>()]);
+            if (text.Length <= TrayIcon.TooltipLength || shown == 0) return text;
+        }
+    }
+
+    static string TooltipLine(DeviceStatus device)
+    {
+        if (device.NoLevel is not null) return $"{device.Name}: no level yet";
+        var detail = device switch
+        {
+            { Unreachable: true } => "asleep",
+            { Charging: true, Percent: >= 100 } => "full",
+            { Charging: true } => Flyout.UseColumn(device) is { Value: var value } && value != "Learning…" ? $"full in {value}" : "charging",
+            _ => Flyout.UseColumn(device) is { Value: var value } && value != "Learning…" ? value : null,
+        };
+        return $"{device.Name}: {device.Level}{(detail is null ? "" : $", {detail}")}";
     }
 
     void OnPowerModeChanged(object? sender, PowerModeChangedEventArgs e)

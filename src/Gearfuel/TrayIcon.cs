@@ -13,10 +13,11 @@ sealed unsafe partial class TrayIcon : NativeWindow, IDisposable
     const int CallbackMessage = 0x8001; // WM_APP + 1
     static readonly int TaskbarCreated = RegisterWindowMessageW("TaskbarCreated");
 
-    // Also what screen readers say for the icon.
-    const string Tooltip = "Gearfuel";
+    /// <summary>The most a tooltip holds.</summary>
+    public const int TooltipLength = 127;
 
     Icon _icon;
+    string _tooltip = "Gearfuel";
     bool _shown;
 
     /// <summary>Clicked, or chosen with Enter or Space.</summary>
@@ -40,6 +41,18 @@ sealed unsafe partial class TrayIcon : NativeWindow, IDisposable
         set
         {
             _icon = value;
+            if (_shown) Notify(NimModify);
+        }
+    }
+
+    /// <summary>Shown on hover, and what screen readers say for the icon; cut to <see cref="TooltipLength"/>.</summary>
+    public string Tooltip
+    {
+        get => _tooltip;
+        set
+        {
+            if (value == _tooltip) return;
+            _tooltip = value;
             if (_shown) Notify(NimModify);
         }
     }
@@ -126,7 +139,7 @@ sealed unsafe partial class TrayIcon : NativeWindow, IDisposable
             CallbackMessage = CallbackMessage,
             Icon = _icon.Handle,
         };
-        Copy(Tooltip, data.Tip, 128);
+        Copy(_tooltip, data.Tip, TooltipLength + 1);
         return data;
     }
 

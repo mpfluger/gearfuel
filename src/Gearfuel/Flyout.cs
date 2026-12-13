@@ -18,7 +18,7 @@ sealed unsafe partial class Flyout : Form
     // cut short.
     const int MinText100 = 236, MaxText100 = 320;
     const int LabelSize100 = 12;
-    const string NoDevices = "No devices with a battery found";
+    internal const string NoDevices = "No devices with a battery found";
     // After the name of a device that hasn't answered for a while, shown with its last reading.
     const string Asleep = " · Asleep";
     // Beyond this, how long a device lasts no longer matters for when to charge it.
