@@ -42,6 +42,8 @@ sealed class TrayApp : ApplicationContext
         // Shown once the first readings are in, rather than flashing empty rings first.
         _trayIcon.Clicked += ToggleCard;
         _trayIcon.MenuRequested += ShowMenu;
+        // A reminder clicked opens the card, as other apps' notifications open their window.
+        _trayIcon.NotificationClicked += OpenCard;
 
         _deviceWatcher.Changed += (_, _) =>
         {
@@ -238,7 +240,7 @@ sealed class TrayApp : ApplicationContext
         _card.ShowNear(IconCenter, _devices);
     }
 
-    // Started again while running: opens the card, or leaves it open.
+    // Started again while running, or a reminder clicked: opens the card, or leaves it open.
     void OpenCard()
     {
         if (_menuOpen || _card.IsOpen) return;

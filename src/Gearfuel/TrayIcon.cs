@@ -25,6 +25,9 @@ sealed unsafe partial class TrayIcon : NativeWindow, IDisposable
     /// <summary>Right-clicked, or Shift+F10 or the menu key pressed on it.</summary>
     public event Action? MenuRequested;
 
+    /// <summary>One of its notifications clicked.</summary>
+    public event Action? NotificationClicked;
+
     public TrayIcon(Icon icon)
     {
         _icon = icon;
@@ -87,6 +90,9 @@ sealed unsafe partial class TrayIcon : NativeWindow, IDisposable
                 case WmContextMenu:
                     MenuRequested?.Invoke();
                     break;
+                case NinBalloonUserClick:
+                    NotificationClicked?.Invoke();
+                    break;
             }
             return;
         }
@@ -145,7 +151,7 @@ sealed unsafe partial class TrayIcon : NativeWindow, IDisposable
     const uint NimAdd = 0, NimModify = 1, NimDelete = 2, NimSetVersion = 4;
     const uint NifMessage = 0x1, NifIcon = 0x2, NifTip = 0x4, NifInfo = 0x10, NifShowTip = 0x80;
     const uint NiifRespectQuietTime = 0x80;
-    const int WmContextMenu = 0x7B, NinSelect = 0x400, NinKeySelect = 0x401;
+    const int WmContextMenu = 0x7B, NinSelect = 0x400, NinKeySelect = 0x401, NinBalloonUserClick = 0x405;
 
     [StructLayout(LayoutKind.Sequential)]
     struct NotifyIconData

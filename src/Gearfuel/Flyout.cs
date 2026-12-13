@@ -175,6 +175,11 @@ sealed unsafe partial class Flyout : Form
         const nint top = -1;
         const uint noSize = 0x1, noMove = 0x2, noActivate = 0x10;
         SetWindowPos(Handle, top, 0, 0, 0, 0, noSize | noMove | noActivate);
+        // Windows lets an app take the focus only right after the user acts on it. Without the focus, a click
+        // elsewhere couldn't close the card, so it closes now instead.
+        if (GetForegroundWindow() == Handle) return;
+        Diagnostics.Note("The card didn't get the focus, so it closed");
+        Dismiss();
     }
 
     /// <summary>Closes the card.</summary>
@@ -641,6 +646,9 @@ sealed unsafe partial class Flyout : Form
     [LibraryImport("user32.dll")]
     [return: MarshalAs(UnmanagedType.Bool)]
     private static partial bool SetWindowPos(nint window, nint insertAfter, int x, int y, int width, int height, uint flags);
+
+    [LibraryImport("user32.dll")]
+    private static partial nint GetForegroundWindow();
 
     [LibraryImport("dwmapi.dll")]
     private static partial int DwmSetWindowAttribute(nint window, int attribute, ref int value, int size);
