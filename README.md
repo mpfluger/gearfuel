@@ -5,7 +5,7 @@
 
 Battery levels of your wireless mice, keyboards, controllers and headsets in one Windows tray icon, with how long each will last.
 
-![Clicking Gearfuel's tray icon shows each device's battery and time left, the rings change color, and a notification says to charge a controller that's running low](docs/demo.gif)
+![Clicking Gearfuel's tray icon shows each device's battery and time left, the rings change color, and a notification says to charge a controller that's running low](docs/demo.webp)
 
 ## Install
 
