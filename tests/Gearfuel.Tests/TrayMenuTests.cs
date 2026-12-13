@@ -6,6 +6,27 @@ namespace Gearfuel.Tests;
 
 public class TrayMenuTests
 {
+    static readonly IReadOnlyList<TrayMenuItem> Items =
+        [new("Gearfuel 1.0.0"), new("Copy diagnostics"), TrayMenuItem.Separator, new("Ring color"), new("Charge reminders"), new("Exit")];
+
+    [Fact]
+    public void ALetter_ChoosesTheOnlyItemStartingWithIt()
+    {
+        Assert.Equal((5, true), TrayMenu.ItemForLetter(Items, 'e', -1));
+        Assert.Equal((3, true), TrayMenu.ItemForLetter(Items, 'R', 0));
+    }
+
+    [Fact]
+    public void ALetter_SharedByItems_HighlightsTheNextOne()
+    {
+        Assert.Equal((1, false), TrayMenu.ItemForLetter(Items, 'c', -1));
+        Assert.Equal((4, false), TrayMenu.ItemForLetter(Items, 'c', 1));
+        Assert.Equal((1, false), TrayMenu.ItemForLetter(Items, 'c', 4));
+    }
+
+    [Fact]
+    public void ALetter_NoItemStartsWith_IsIgnored() => Assert.Null(TrayMenu.ItemForLetter(Items, 'z', -1));
+
     // On Windows 10, Gearfuel draws the items itself, which leaves them without text unless it supplies their names.
     [Fact]
     public void Items_AreNamedForScreenReaders()

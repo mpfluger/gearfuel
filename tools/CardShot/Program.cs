@@ -101,7 +101,8 @@ static partial class Program
             window.Close();
         }
 
-        // The menu waits for a choice; a timer selects its first item, takes the screenshot, then closes it.
+        // The menu waits for a choice; a timer types R, which opens Ring color's submenu, takes the screenshot, then
+        // closes it.
         using var menu = new TrayMenu();
         using var timer = new System.Windows.Forms.Timer { Interval = 1000 };
         var selected = false;
@@ -110,7 +111,7 @@ static partial class Program
             if (!selected)
             {
                 selected = true;
-                Press(0x28); // Down
+                Press(0x52); // R
                 return;
             }
             timer.Stop();

@@ -48,6 +48,8 @@ sealed unsafe partial class TrayMenu : NativeWindow, IDisposable
     // messages, and its index + 1 is its command id.
     readonly List<(TrayMenuItem Item, IReadOnlyList<TrayMenuItem> Siblings, int Position)> _entries = [];
     readonly List<nint> _itemData = [];
+    // The items of each open menu and submenu, by its handle.
+    readonly Dictionary<nint, IReadOnlyList<TrayMenuItem>> _menus = [];
     nint _background;
 
     public TrayMenu() => CreateHandle(new CreateParams());
@@ -81,28 +83,67 @@ sealed unsafe partial class TrayMenu : NativeWindow, IDisposable
     }
 
     // Windows 11 rounds its menus' corners, but not those of a menu whose items an app draws, and gives those a light
-    // gray border. So as each of Gearfuel's menu windows is created, before it shows, Gearfuel asks Windows for the
-    // taskbar menus' corners and a border like theirs: their translucent edge over the menu's color. Windows then
-    // draws the menu's shadow rounded too, so the square one menus have otherwise is turned off.
+    // gray border. So Gearfuel asks Windows for the taskbar menus' corners and a border like theirs, their translucent
+    // edge over the menu's color, as each of its menu windows is created, before it shows, and again once it shows, in
+    // case Windows only takes the request then. Windows then draws the menu's shadow rounded too, so the square one
+    // menus have otherwise is turned off.
+    static bool RoundsMenus => Theme.Windows11 && !Theme.HighContrast;
+
     static nint RoundMenus() =>
-        Theme.Windows11 && !Theme.HighContrast ? SetWindowsHookExW(WhCbt, (nint)(delegate* unmanaged<int, nint, nint, nint>)&OnWindowEvent, 0, GetCurrentThreadId()) : 0;
+        RoundsMenus ? SetWindowsHookExW(WhCbt, (nint)(delegate* unmanaged<int, nint, nint, nint>)&OnWindowEvent, 0, GetCurrentThreadId()) : 0;
 
     [UnmanagedCallersOnly]
     static nint OnWindowEvent(int code, nint wParam, nint lParam)
     {
-        const int created = 3, classAtom = -32, menuClass = 0x8000, cornerPreference = 33, round = 2, borderColor = 34, classStyle = -26, dropShadow = 0x20000;
-        if (code == created && GetClassLongPtrW(wParam, classAtom) == menuClass)
+        const int created = 3;
+        // An exception can't leave a function Windows calls directly: it would end Gearfuel on the spot.
+        try
         {
-            var corners = round;
-            var border = ColorTranslator.ToWin32(Theme.IsLight ? Color.FromArgb(0xEA, 0xEA, 0xEA) : Color.FromArgb(0x1A, 0x1A, 0x1A));
-            if (DwmSetWindowAttribute(wParam, cornerPreference, ref corners, sizeof(int)) >= 0)
-            {
-                DwmSetWindowAttribute(wParam, borderColor, ref border, sizeof(int));
-                var style = GetClassLongPtrW(wParam, classStyle);
-                if ((style & dropShadow) != 0) SetClassLongPtrW(wParam, classStyle, style & ~dropShadow);
-            }
+            if (code == created) Round(wParam);
+        }
+        catch (Exception e)
+        {
+            Diagnostics.Note($"The menu couldn't be rounded: {e.Message}");
         }
         return CallNextHookEx(0, code, wParam, lParam);
+    }
+
+    static void Round(nint window)
+    {
+        const int classAtom = -32, menuClass = 0x8000, cornerPreference = 33, round = 2, borderColor = 34, classStyle = -26, dropShadow = 0x20000;
+        if (GetClassLongPtrW(window, classAtom) != menuClass) return;
+        var corners = round;
+        if (DwmSetWindowAttribute(window, cornerPreference, ref corners, sizeof(int)) < 0) return;
+        var border = ColorTranslator.ToWin32(Theme.IsLight ? Color.FromArgb(0xEA, 0xEA, 0xEA) : Color.FromArgb(0x1A, 0x1A, 0x1A));
+        DwmSetWindowAttribute(window, borderColor, ref border, sizeof(int));
+        var style = GetClassLongPtrW(window, classStyle);
+        if ((style & dropShadow) != 0) SetClassLongPtrW(window, classStyle, style & ~dropShadow);
+    }
+
+    /// <summary>
+    /// The item a typed letter picks, as in Windows' own menus, which pick by an item's first letter: the only item
+    /// starting with it is chosen; with several, the next one after <paramref name="current"/> is highlighted.
+    /// </summary>
+    internal static (int Position, bool Choose)? ItemForLetter(IReadOnlyList<TrayMenuItem> items, char letter, int current)
+    {
+        var matches = Enumerable.Range(0, items.Count)
+            .Where(i => !items[i].IsSeparator && char.ToUpperInvariant(items[i].Text[0]) == char.ToUpperInvariant(letter))
+            .ToList();
+        return matches.Count switch
+        {
+            0 => null,
+            1 => (matches[0], true),
+            _ => (matches.FirstOrDefault(i => i > current, matches[0]), false),
+        };
+    }
+
+    nint MenuChar(char letter, nint menu)
+    {
+        const uint byPosition = 0x400, highlighted = 0x80;
+        const int ignore = 0, execute = 2, select = 3;
+        if (!_menus.TryGetValue(menu, out var items)) return ignore;
+        var current = Enumerable.Range(0, items.Count).FirstOrDefault(i => (GetMenuState(menu, (uint)i, byPosition) & highlighted) != 0, -1);
+        return ItemForLetter(items, letter, current) is { } match ? (nint)(((match.Choose ? execute : select) << 16) | match.Position) : ignore;
     }
 
     internal nint Build(IReadOnlyList<TrayMenuItem> items)
@@ -117,6 +158,7 @@ sealed unsafe partial class TrayMenu : NativeWindow, IDisposable
             var id = item.Submenu is { } submenu ? Build(submenu) : index + 1;
             AppendMenuW(menu, flags | MfOwnerDraw, id, Describe(item, index));
         }
+        _menus[menu] = items;
         // Paints the frame's inner padding in the same color as the items.
         var info = new MenuInfo { Size = sizeof(MenuInfo), Mask = MimBackground, Background = _background };
         SetMenuInfo(menu, ref info);
@@ -144,6 +186,7 @@ sealed unsafe partial class TrayMenu : NativeWindow, IDisposable
         DestroyMenu(menu); // and its submenus
         foreach (var data in _itemData) NativeMemory.Free((void*)data);
         _itemData.Clear();
+        _menus.Clear();
     }
 
     protected override void WndProc(ref Message m)
@@ -163,6 +206,13 @@ sealed unsafe partial class TrayMenu : NativeWindow, IDisposable
                     ExcludeClipRect(draw->Dc, draw->Item.Left, draw->Item.Top, draw->Item.Right, draw->Item.Bottom);
                 m.Result = 1;
                 return;
+            // Owner-drawn items have no text Windows could match typed letters with.
+            case WmMenuChar:
+                m.Result = MenuChar((char)(m.WParam & 0xFFFF), m.LParam);
+                return;
+            case WmEnterIdle when m.WParam == MsgfMenu && RoundsMenus:
+                Round(m.LParam);
+                break;
         }
         base.WndProc(ref m);
     }
@@ -276,7 +326,7 @@ sealed unsafe partial class TrayMenu : NativeWindow, IDisposable
 
     public void Dispose() => DestroyHandle();
 
-    const int WmMeasureItem = 0x2C, WmDrawItem = 0x2B, WmNull = 0x0, WhCbt = 5;
+    const int WmMeasureItem = 0x2C, WmDrawItem = 0x2B, WmNull = 0x0, WhCbt = 5, WmMenuChar = 0x120, WmEnterIdle = 0x121, MsgfMenu = 2;
     const uint MsaaMenuSignature = 0xAA0DF00D;
     const uint MfChecked = 0x8, MfPopup = 0x10, MfSeparator = 0x800, MfOwnerDraw = 0x100;
     const uint TpmRightButton = 0x2, TpmBottomAlign = 0x20, TpmReturnCmd = 0x100;
@@ -340,6 +390,9 @@ sealed unsafe partial class TrayMenu : NativeWindow, IDisposable
 
     [LibraryImport("kernel32.dll")]
     private static partial uint GetCurrentThreadId();
+
+    [LibraryImport("user32.dll")]
+    private static partial uint GetMenuState(nint menu, uint item, uint flags);
 
     [LibraryImport("user32.dll")]
     private static partial nint GetClassLongPtrW(nint window, int index);
