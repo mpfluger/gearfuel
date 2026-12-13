@@ -1,4 +1,3 @@
-using System.Diagnostics;
 using System.Drawing.Drawing2D;
 using System.Drawing.Imaging;
 using System.Runtime.InteropServices;
@@ -27,11 +26,6 @@ sealed unsafe partial class Flyout : Form
 
     const TextFormatFlags Line = TextFormatFlags.SingleLine | TextFormatFlags.NoPrefix | TextFormatFlags.NoPadding;
 
-    // How the card comes in, while Windows' animations are on: Windows 10's flyouts rise from behind the taskbar,
-    // Windows 11's fade in while rising a little. Both go at once, and updates while open change them in place.
-    static readonly TimeSpan RiseTime = TimeSpan.FromMilliseconds(200), FadeInTime = TimeSpan.FromMilliseconds(150);
-    const int Slide100 = 8;
-
     // On Windows 10 the card is see-through, like Action Center: a layered window, each of whose pixels says how much
     // shows through, over Windows' blur. On Windows 11 it's an ordinary window, which Windows rounds.
     readonly bool _layered = !Style.Current.Rounded;
@@ -40,10 +34,7 @@ sealed unsafe partial class Flyout : Form
     // The card's image, as Windows takes it, made once each time it changes rather than for every frame.
     nint _canvas;
     Size _canvasSize;
-    readonly System.Windows.Forms.Timer _frames = new() { Interval = 15 };
-    readonly Stopwatch _motion = new();
-    Rectangle _target, _area;
-    Size _slide;
+    Rectangle _target;
 
     /// <summary>The card's size and where each column starts beside the ring, in pixels for the card's monitor.</summary>
     internal sealed record Tiles(Size Size, int TileWidth, int TileHeight, int TextWidth, int[] ColumnX);
@@ -97,7 +88,6 @@ sealed unsafe partial class Flyout : Form
         StartPosition = FormStartPosition.Manual;
         DoubleBuffered = true;
         Text = "Gearfuel";
-        _frames.Tick += (_, _) => Step();
     }
 
     /// <summary>Open, or coming in.</summary>
@@ -108,10 +98,6 @@ sealed unsafe partial class Flyout : Form
 
     protected override void Dispose(bool disposing)
     {
-        if (disposing)
-        {
-            _frames.Dispose();
-        }
         if (_canvas != 0) DeleteObject(_canvas);
         base.Dispose(disposing);
     }
@@ -145,13 +131,14 @@ sealed unsafe partial class Flyout : Form
         var area = Rectangle.Inflate(workingArea, -gap, -gap);
         var right = area.Right - size.Width;
         var bottom = area.Bottom - size.Height;
-        var (x, y) = SlideFrom(screen, workingArea, 1) switch
-        {
-            _ when workingArea == screen => (icon.X - size.Width / 2, icon.Y - size.Height / 2),
-            { Height: < 0 } => (right, area.Top), // taskbar at the top
-            { Width: < 0 } => (area.Left, bottom), // on the left
-            _ => (right, bottom), // at the bottom, or on the right
-        };
+        var (x, y) = workingArea == screen
+            ? (icon.X - size.Width / 2, icon.Y - size.Height / 2) // a taskbar that hides itself
+            : TaskbarEdge(screen, workingArea) switch
+            {
+                Edge.Top => (right, area.Top),
+                Edge.Left => (area.Left, bottom),
+                _ => (right, bottom),
+            };
         return new Rectangle(Math.Clamp(x, area.Left, Math.Max(area.Left, right)), Math.Clamp(y, area.Top, Math.Max(area.Top, bottom)), size.Width, size.Height);
     }
 
@@ -172,32 +159,23 @@ sealed unsafe partial class Flyout : Form
             if (_layered) Render(fonts, style);
         }
         var screen = Screen.FromPoint(icon);
-        _area = screen.WorkingArea;
-        _target = Place(_layout.Size, icon, screen.Bounds, _area, Scale(style.Gap100));
-
-        if (Visible)
+        _target = Place(_layout.Size, icon, screen.Bounds, screen.WorkingArea, Scale(style.Gap100));
+        if (_layered)
         {
-            if (!_frames.Enabled) DrawAt(1);
-            Invalidate();
-            return;
-        }
-        // Windows 10's flyouts rise their whole height, from behind the taskbar; Windows 11's a little.
-        var distance = !_layered ? Scale(Slide100) : SlideFrom(screen.Bounds, _area, 1).Width != 0 ? _target.Width : _target.Height;
-        _slide = SlideFrom(screen.Bounds, _area, distance);
-        DrawAt(0);
-        Show();
-        // Drawn before the clock starts, which takes a moment the first time: the card measures its text.
-        if (!_layered) Update();
-        Activate();
-        if (Animates)
-        {
-            _motion.Restart();
-            _frames.Start();
+            Present(_target, Point.Empty, 255);
         }
         else
         {
-            DrawAt(1);
+            Bounds = _target;
+            Invalidate();
         }
+        if (Visible) return;
+
+        // Windows animates the card as it opens and closes, as it does any window, and only while its animations are on.
+        Show();
+        // Windows may show a see-through window's image from before it was hidden; given anew once it's showing.
+        if (_layered) Present(_target, Point.Empty, 255);
+        Activate();
         // Windows shows a hidden window where it last was in the stack of windows, which can be behind windows
         // activated since, topmost or not; so it's put on top each time.
         const nint top = -1;
@@ -205,16 +183,12 @@ sealed unsafe partial class Flyout : Form
         SetWindowPos(Handle, top, 0, 0, 0, 0, noSize | noMove | noActivate);
     }
 
-    /// <summary>Closes the card at once, as Windows closes its flyouts.</summary>
+    /// <summary>Closes the card.</summary>
     public void Dismiss()
     {
         if (!Visible) return;
         DismissedAt = Environment.TickCount64;
-        _frames.Stop();
         Hide();
-        // At rest the card is an ordinary window again, not a see-through one, which Windows 11 rounds and draws a
-        // border around.
-        if (!_layered) Opacity = 1;
     }
 
     // Alt+F4 closes the card as Esc does, rather than destroying it for good.
@@ -240,62 +214,14 @@ sealed unsafe partial class Flyout : Form
         return true;
     }
 
-    void Step()
-    {
-        var shown = Math.Min(1, _motion.Elapsed / (_layered ? RiseTime : FadeInTime));
-        DrawAt(shown);
-        if (shown >= 1) _frames.Stop();
-    }
+    internal enum Edge { Bottom, Top, Left, Right }
 
-    // The card a given way in: short of its place toward the taskbar, the part over the taskbar cut off, so it comes
-    // from behind it; on Windows 11 also partly see-through.
-    void DrawAt(double shown)
-    {
-        var (opacity, offset) = Entrance(shown, _slide);
-        var placed = new Rectangle(_target.Location + offset, _target.Size);
-        var visible = Rectangle.Intersect(placed, _area);
-        if (_layered)
-        {
-            Present(visible.IsEmpty ? placed : visible, visible.IsEmpty ? Point.Empty : (Point)(visible.Location - (Size)placed.Location), visible.IsEmpty ? (byte)0 : (byte)255);
-            return;
-        }
-        Bounds = placed;
-        var cut = Region;
-        Region = visible == placed ? null : new Region(new Rectangle(visible.X - placed.X, visible.Y - placed.Y, visible.Width, visible.Height));
-        cut?.Dispose();
-        Opacity = shown >= 1 ? 1 : opacity;
-    }
-
-    /// <summary>
-    /// How far in the card looks, and how far short of its place it is, a given way in: quickly at first, then settling,
-    /// like Windows' own flyouts.
-    /// </summary>
-    /// <param name="shown">From 0, hidden, to 1, in place.</param>
-    internal static (double Opacity, Size Offset) Entrance(double shown, Size slide)
-    {
-        var eased = 1 - Math.Pow(1 - shown, 3);
-        var left = 1 - eased;
-        return (eased, new((int)Math.Round(slide.Width * left), (int)Math.Round(slide.Height * left)));
-    }
-
-    /// <summary>Where the card starts, relative to its place: toward the taskbar, whichever edge it's on.</summary>
-    internal static Size SlideFrom(Rectangle screen, Rectangle workingArea, int distance) =>
-        workingArea.Bottom < screen.Bottom ? new(0, distance)
-        : workingArea.Top > screen.Top ? new(0, -distance)
-        : workingArea.Left > screen.Left ? new(-distance, 0)
-        : workingArea.Right < screen.Right ? new(distance, 0)
-        : new(0, distance); // a taskbar that hides itself, usually at the bottom
-
-    // Windows' "Show animations in Windows" setting; on, if it can't be read.
-    static bool Animates
-    {
-        get
-        {
-            const uint getClientAreaAnimation = 0x1042;
-            var on = 1;
-            return !SystemParametersInfo(getClientAreaAnimation, 0, ref on, 0) || on != 0;
-        }
-    }
+    /// <summary>Which edge of the screen the taskbar is on, from the part of the screen it leaves free.</summary>
+    internal static Edge TaskbarEdge(Rectangle screen, Rectangle workingArea) =>
+        workingArea.Top > screen.Top ? Edge.Top
+        : workingArea.Left > screen.Left ? Edge.Left
+        : workingArea.Right < screen.Right ? Edge.Right
+        : Edge.Bottom;
 
     // Windows 10's card is drawn once into an image whose pixels say how much shows through, then shown from it: the
     // background lets Windows' blur through, and the boxes lighten it, as Action Center's do.
@@ -458,7 +384,7 @@ sealed unsafe partial class Flyout : Form
         }
         Fill(g, box, scale, style);
         var padding = scale(TilePadding100);
-        TextRenderer.DrawText(g, NoDevices, fonts.Label, new Point(box.X + padding, box.Y + padding), Theme.LabelText, Line);
+        TextRenderer.DrawText(g, NoDevices, fonts.Label, new Point(box.X + padding, box.Y + padding), Theme.SecondaryText, Line);
     }
 
     // A box: on Windows 11 a card with rounded corners and an edge, on Windows 10 square, like a notification.
@@ -526,7 +452,7 @@ sealed unsafe partial class Flyout : Form
         g.SmoothingMode = smoothing;
 
         var x = ring.Right + scale(RingGap100);
-        var color = device.Unreachable ? Theme.LabelText : Theme.Text;
+        var color = device.Unreachable ? Theme.SecondaryText : Theme.Text;
         // A long name is cut short before "Asleep" is.
         var nameY = ring.Top - Ink(device.Name, fonts.Name).Top;
         var asleep = device.Unreachable ? fonts.Measure(Asleep, Kind.Name) : 0;
@@ -534,7 +460,7 @@ sealed unsafe partial class Flyout : Form
         TextRenderer.DrawText(g, device.Name, fonts.Name, new Rectangle(x, nameY, nameWidth, 2 * fonts.Name.Height),
             color, Line | TextFormatFlags.EndEllipsis);
         if (device.Unreachable)
-            TextRenderer.DrawText(g, Asleep, fonts.Name, new Point(x + nameWidth, nameY), Theme.LabelText, Line);
+            TextRenderer.DrawText(g, Asleep, fonts.Name, new Point(x + nameWidth, nameY), Theme.SecondaryText, Line);
 
         // Every tile's labels and values share the same lines, whatever their letters: the labels end where "Battery",
         // on every tile, does, and the values stand on a digit's baseline.
@@ -554,7 +480,7 @@ sealed unsafe partial class Flyout : Form
                 _ => color,
             };
             TextRenderer.DrawText(g, cell.Value, fonts.Value, new Point(x + layout.ColumnX[i], valueY), valueColor, Line);
-            TextRenderer.DrawText(g, cell.Label, fonts.Label, new Point(x + layout.ColumnX[i], labelY), Theme.LabelText, Line);
+            TextRenderer.DrawText(g, cell.Label, fonts.Label, new Point(x + layout.ColumnX[i], labelY), Theme.SecondaryText, Line);
         }
     }
 
@@ -733,10 +659,6 @@ sealed unsafe partial class Flyout : Form
     [LibraryImport("user32.dll")]
     [return: MarshalAs(UnmanagedType.Bool)]
     private static partial bool SetWindowPos(nint window, nint insertAfter, int x, int y, int width, int height, uint flags);
-
-    [LibraryImport("user32.dll", EntryPoint = "SystemParametersInfoW")]
-    [return: MarshalAs(UnmanagedType.Bool)]
-    private static partial bool SystemParametersInfo(uint action, uint parameter, ref int value, uint update);
 
     [LibraryImport("dwmapi.dll")]
     private static partial int DwmSetWindowAttribute(nint window, int attribute, ref int value, int size);

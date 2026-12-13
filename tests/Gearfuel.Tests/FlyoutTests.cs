@@ -87,7 +87,7 @@ public class FlyoutTests
 
         var ringRight = Scale(14) + Scale(52);
         var ring = Rows(bitmap, 0, ringRight, Theme.For(Tone.Normal), style.Background);
-        var text = Rows(bitmap, ringRight + Scale(14) / 2, tile.Width, Theme.LabelText, style.Background);
+        var text = Rows(bitmap, ringRight + Scale(14) / 2, tile.Width, Theme.SecondaryText, style.Background);
 
         Assert.Equal(ring, text);
     }
@@ -144,28 +144,14 @@ public class FlyoutTests
         Assert.Equal(layout.Size, new Size(box.Right + 12, box.Bottom + 12));
     }
 
-    [Fact]
-    public void Entrance_ComesIn_AndSettlesIntoPlace_QuicklyAtFirst()
-    {
-        var slide = new Size(0, 300);
-
-        Assert.Equal((0.0, slide), Flyout.Entrance(0, slide));
-        Assert.Equal((1.0, Size.Empty), Flyout.Entrance(1, slide));
-        var (opacity, offset) = Flyout.Entrance(0.5, slide);
-        Assert.True(opacity > 0.8 && offset.Height is > 0 and <= 40); // most of the way by halfway
-    }
-
     [Theory]
-    [InlineData(0, 0, 1920, 1040, 0, 8)] // taskbar at the bottom: comes up from it
-    [InlineData(0, 40, 1920, 1040, 0, -8)] // at the top: comes down
-    [InlineData(60, 0, 1860, 1080, -8, 0)] // on the left
-    [InlineData(0, 0, 1860, 1080, 8, 0)] // on the right
-    [InlineData(0, 0, 1920, 1080, 0, 8)] // hiding itself
-    public void Card_SlidesInFromTheTaskbar(int left, int top, int width, int height, int x, int y)
+    [InlineData(0, 0, 1920, 1040, "Bottom")]
+    [InlineData(0, 40, 1920, 1040, "Top")]
+    [InlineData(60, 0, 1860, 1080, "Left")]
+    [InlineData(0, 0, 1860, 1080, "Right")]
+    public void TaskbarEdge_IsWhereTheScreenIsntFree(int left, int top, int width, int height, string edge)
     {
-        var screen = new Rectangle(0, 0, 1920, 1080);
-
-        Assert.Equal(new Size(x, y), Flyout.SlideFrom(screen, new Rectangle(left, top, width, height), distance: 8));
+        Assert.Equal(edge, Flyout.TaskbarEdge(new Rectangle(0, 0, 1920, 1080), new Rectangle(left, top, width, height)).ToString());
     }
 
     [Theory]
