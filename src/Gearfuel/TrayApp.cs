@@ -86,7 +86,7 @@ sealed class TrayApp : ApplicationContext
             _listed = listed;
             UpdateIcon();
             _trayIcon.Text = Summary(_devices);
-            if (_card.Visible) _card.ShowNear(_hoverPoint, _devices);
+            if (_card.IsOpen) _card.ShowNear(_hoverPoint, _devices);
             // Shown as notifications, which wait while Focus Assist is on, e.g. during a full-screen game.
             foreach (var reminder in _reminders.Update(_devices))
                 if (_settings.ChargeReminders) _trayIcon.ShowNotification(reminder.Title, reminder.Text);
@@ -243,7 +243,7 @@ sealed class TrayApp : ApplicationContext
     {
         if (_menuOpen) return;
         _hoverPoint = Cursor.Position;
-        if (!_card.Visible && DateTimeOffset.Now - _lastRefresh > HoverRefreshAfter) _ = RefreshAsync();
+        if (!_card.IsOpen && DateTimeOffset.Now - _lastRefresh > HoverRefreshAfter) _ = RefreshAsync();
         _card.ShowNear(_hoverPoint, _devices);
         _hoverTimer.Start();
     }
@@ -260,7 +260,7 @@ sealed class TrayApp : ApplicationContext
     void HideCard()
     {
         _hoverTimer.Stop();
-        _card.Hide();
+        _card.FadeOut();
     }
 
     protected override void Dispose(bool disposing)

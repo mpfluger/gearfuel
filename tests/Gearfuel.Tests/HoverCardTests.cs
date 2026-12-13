@@ -122,6 +122,33 @@ public class HoverCardTests
         }
     }
 
+    [Fact]
+    public void Entrance_FadesIn_AndSettlesIntoPlace_QuicklyAtFirst()
+    {
+        var slide = new Size(0, 10);
+
+        Assert.Equal((0.0, slide), HoverCard.Entrance(0, fromOpacity: 0, slide));
+        Assert.Equal((1.0, Size.Empty), HoverCard.Entrance(1, fromOpacity: 0, slide));
+        var (opacity, offset) = HoverCard.Entrance(0.5, fromOpacity: 0, slide);
+        Assert.True(opacity > 0.8 && offset.Height is > 0 and <= 2); // most of the way by halfway
+
+        // Coming back while fading out starts from how far it had faded.
+        Assert.Equal(0.6, HoverCard.Entrance(0, fromOpacity: 0.6, Size.Empty).Opacity);
+    }
+
+    [Theory]
+    [InlineData(0, 0, 1920, 1040, 0, 8)] // taskbar at the bottom: comes up from it
+    [InlineData(0, 40, 1920, 1040, 0, -8)] // at the top: comes down
+    [InlineData(60, 0, 1860, 1080, -8, 0)] // on the left
+    [InlineData(0, 0, 1860, 1080, 8, 0)] // on the right
+    [InlineData(0, 0, 1920, 1080, 0, 8)] // hiding itself
+    public void Card_SlidesInFromTheTaskbar(int left, int top, int width, int height, int x, int y)
+    {
+        var screen = new Rectangle(0, 0, 1920, 1080);
+
+        Assert.Equal(new Size(x, y), HoverCard.SlideFrom(screen, new Rectangle(left, top, width, height), distance: 8));
+    }
+
     // The first and last rows with a pixel at least halfway from the tile's color to the given one.
     static (int Top, int Bottom) Rows(Bitmap bitmap, int fromX, int toX, Color ink, Color background)
     {

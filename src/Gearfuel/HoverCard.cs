@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Drawing.Drawing2D;
 using System.Runtime.InteropServices;
 
@@ -22,8 +23,19 @@ sealed partial class HoverCard : Form
 
     const TextFormatFlags Line = TextFormatFlags.SingleLine | TextFormatFlags.NoPrefix | TextFormatFlags.NoPadding;
 
+    // The card comes in as Windows' flyouts do, fading in while sliding a little away from the taskbar, and fades
+    // out; only while Windows' animations are on. Updates while it's shown change it in place.
+    static readonly TimeSpan EnterTime = TimeSpan.FromMilliseconds(150), LeaveTime = TimeSpan.FromMilliseconds(100);
+    const int Slide100 = 8;
+
     IReadOnlyList<DeviceStatus> _devices = [];
     Tiles _layout = new(Size.Empty, 0, 0, 0, []);
+    readonly System.Windows.Forms.Timer _frames = new() { Interval = 15 };
+    readonly Stopwatch _motion = new();
+    Rectangle _target;
+    Size _slide;
+    double _fromOpacity;
+    bool _leaving;
 
     /// <summary>The card's size and where each column starts beside the ring, in pixels for the card's monitor.</summary>
     internal sealed record Tiles(Size Size, int TileWidth, int TileHeight, int TextWidth, int[] ColumnX);
@@ -69,6 +81,16 @@ sealed partial class HoverCard : Form
         ShowInTaskbar = false;
         StartPosition = FormStartPosition.Manual;
         DoubleBuffered = true;
+        _frames.Tick += (_, _) => Step();
+    }
+
+    /// <summary>Shown, or coming in; not while fading out.</summary>
+    public bool IsOpen => Visible && !_leaving;
+
+    protected override void Dispose(bool disposing)
+    {
+        if (disposing) _frames.Dispose();
+        base.Dispose(disposing);
     }
 
     // Shown on top without taking focus from the app in use.
@@ -105,14 +127,111 @@ sealed partial class HoverCard : Form
         var margin = Scale(8);
         var x = Math.Clamp(pointer.X - size.Width / 2, area.Left + margin, area.Right - size.Width - margin);
         var y = Math.Clamp(pointer.Y - size.Height / 2, area.Top + margin, area.Bottom - size.Height - margin);
-        Bounds = new Rectangle(new Point(x, y), size);
-        if (!Visible) Show();
+        _target = new Rectangle(new Point(x, y), size);
+        if (!Visible || _leaving)
+        {
+            // Coming back while fading out fades in again from there, without sliding.
+            _slide = Visible ? Size.Empty : SlideFrom(Screen.FromPoint(pointer).Bounds, area, Scale(Slide100));
+            _fromOpacity = Visible ? Opacity : 0;
+            _leaving = false;
+            if (Animates)
+            {
+                Opacity = _fromOpacity;
+                Bounds = new Rectangle(_target.Location + _slide, _target.Size);
+                // The clock starts once the card is drawn, which takes a moment the first time: it measures its text.
+                if (!Visible) Show();
+                Update();
+                _motion.Restart();
+                _frames.Start();
+            }
+            else
+            {
+                _frames.Stop();
+                Opacity = 1;
+                Bounds = _target;
+                if (!Visible) Show();
+            }
+        }
+        // Mid-entrance, the next frame goes to the new place.
+        else if (!_frames.Enabled) Bounds = _target;
         // Windows shows a hidden window where it last was in the stack of windows, which can be behind windows
         // activated since, topmost or not; so it's put on top each time.
         const nint top = -1;
         const uint noSize = 0x1, noMove = 0x2, noActivate = 0x10;
         SetWindowPos(Handle, top, 0, 0, 0, 0, noSize | noMove | noActivate);
         Invalidate();
+    }
+
+    /// <summary>Fades the card out, then hides it.</summary>
+    public void FadeOut()
+    {
+        if (!Visible || _leaving) return;
+        if (!Animates)
+        {
+            _frames.Stop();
+            Hide();
+            Opacity = 1;
+            return;
+        }
+        _leaving = true;
+        _fromOpacity = Opacity;
+        _motion.Restart();
+        _frames.Start();
+    }
+
+    void Step()
+    {
+        var progress = Math.Min(1, _motion.Elapsed / (_leaving ? LeaveTime : EnterTime));
+        if (_leaving)
+        {
+            Opacity = _fromOpacity * (1 - progress);
+            if (progress < 1) return;
+            _frames.Stop();
+            Hide();
+            _leaving = false;
+        }
+        else
+        {
+            var (opacity, offset) = Entrance(progress, _fromOpacity, _slide);
+            Bounds = new Rectangle(_target.Location + offset, _target.Size);
+            Opacity = opacity;
+            if (progress < 1) return;
+            _frames.Stop();
+        }
+        // At rest the card is an ordinary window again, not a see-through one, which Windows 11 rounds and draws
+        // a border around.
+        Opacity = 1;
+    }
+
+    /// <summary>
+    /// How far in the card is, and how far short of its place, a given way through coming in: quickly at first, then
+    /// settling, like Windows' own flyouts.
+    /// </summary>
+    /// <param name="progress">From 0, as it starts, to 1, in place.</param>
+    internal static (double Opacity, Size Offset) Entrance(double progress, double fromOpacity, Size slide)
+    {
+        var eased = 1 - Math.Pow(1 - progress, 3);
+        var left = 1 - eased;
+        return (fromOpacity + (1 - fromOpacity) * eased, new((int)Math.Round(slide.Width * left), (int)Math.Round(slide.Height * left)));
+    }
+
+    /// <summary>Where the card starts, relative to its place: toward the taskbar, whichever edge it's on.</summary>
+    internal static Size SlideFrom(Rectangle screen, Rectangle workingArea, int distance) =>
+        workingArea.Bottom < screen.Bottom ? new(0, distance)
+        : workingArea.Top > screen.Top ? new(0, -distance)
+        : workingArea.Left > screen.Left ? new(-distance, 0)
+        : workingArea.Right < screen.Right ? new(distance, 0)
+        : new(0, distance); // a taskbar that hides itself, usually at the bottom
+
+    // Windows' "Show animations in Windows" setting; on, if it can't be read.
+    static bool Animates
+    {
+        get
+        {
+            const uint getClientAreaAnimation = 0x1042;
+            var on = 1;
+            return !SystemParametersInfo(getClientAreaAnimation, 0, ref on, 0) || on != 0;
+        }
     }
 
     protected override void OnPaint(PaintEventArgs e)
@@ -330,6 +449,10 @@ sealed partial class HoverCard : Form
     [LibraryImport("user32.dll")]
     [return: MarshalAs(UnmanagedType.Bool)]
     private static partial bool SetWindowPos(nint window, nint insertAfter, int x, int y, int width, int height, uint flags);
+
+    [LibraryImport("user32.dll", EntryPoint = "SystemParametersInfoW")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static partial bool SystemParametersInfo(uint action, uint parameter, ref int value, uint update);
 
     [LibraryImport("dwmapi.dll")]
     private static partial int DwmSetWindowAttribute(nint window, int attribute, ref int value, int size);
