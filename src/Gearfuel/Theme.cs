@@ -48,6 +48,8 @@ static class Theme
     public static Color SecondaryText => IsLight ? Color.FromArgb(0x5F, 0x5F, 0x5F) : Color.FromArgb(0xA6, 0xA6, 0xA6);
     // Menu and card colors follow the Windows 10 taskbar menu.
     public static Color Background => IsLight ? Color.FromArgb(0xF2, 0xF2, 0xF2) : Color.FromArgb(0x2A, 0x2A, 0x2A);
+    /// <summary>Each device's tile on the card, a step lighter (or darker) than the card.</summary>
+    public static Color Tile => IsLight ? Color.FromArgb(0xE6, 0xE6, 0xE6) : Color.FromArgb(0x35, 0x35, 0x35);
     public static Color Hover => IsLight ? Color.FromArgb(0xDA, 0xDA, 0xDA) : Color.FromArgb(0x41, 0x41, 0x41);
     public static Color Separator => IsLight ? Color.FromArgb(0xC4, 0xC4, 0xC4) : Color.FromArgb(0x4F, 0x4F, 0x4F);
     public static Color Border => IsLight ? Color.FromArgb(0xCF, 0xCF, 0xCF) : Color.FromArgb(0x48, 0x48, 0x48);

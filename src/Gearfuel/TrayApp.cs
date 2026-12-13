@@ -138,15 +138,15 @@ sealed class TrayApp : ApplicationContext
             ? "Gearfuel: no devices with a battery found"
             : "Gearfuel: " + string.Join("; ", devices.Select(d => $"{d.Name} {(d.Approximate ? "about " : "")}{d.Percent}%{(d.Charging ? ", charging" : d.Low ? ", low" : "")}"));
 
-    /// <summary>A device as the menu lists it, e.g. "DualShock 4: 37%, 1h of use, 3w at your pace".</summary>
+    /// <summary>A device as the menu lists it, in the card's words, e.g. "DualShock 4: 37%, 1h of use, 3 weeks until empty".</summary>
     internal static string MenuLine(DeviceStatus device, bool showsPace)
     {
         var details = device switch
         {
             { Charging: true, Percent: >= 100 } => ", full",
-            { Charging: true, TimeLeft: { } left } => $", full in {TimeText.Short(left.Duration)}",
+            { Charging: true, TimeLeft: { } left } => $", {TimeText.Short(left.Duration)} until full",
             { Charging: true } => ", charging",
-            { TimeLeft: not null } => $", {HoverCard.TimeColumn(device)} of use{(showsPace && device.AtYourPace is not null ? $", {HoverCard.PaceColumn(device)} at your pace" : "")}",
+            { TimeLeft: not null } => $", {HoverCard.UseColumn(device)?.Value} of use{(showsPace && HoverCard.PaceColumn(device) is { } pace ? $", {pace.Value} until empty" : "")}",
             _ => "",
         };
         return $"{device.Name}: {device.Level}{details}";
@@ -192,7 +192,7 @@ sealed class TrayApp : ApplicationContext
             new("Copy diagnostics", CopyDiagnostics),
             TrayMenuItem.Separator,
             new("Ring color", Submenu: [.. Enum.GetValues<RingColor>().Select(color => new TrayMenuItem(Name(color), () => SetRingColor(color), Checked: color == Theme.RingColor))]),
-            new("Days at your pace", () => Save(_settings with { DaysAtYourPace = !_settings.DaysAtYourPace }), Checked: _settings.DaysAtYourPace),
+            new("Days until empty", () => Save(_settings with { DaysAtYourPace = !_settings.DaysAtYourPace }), Checked: _settings.DaysAtYourPace),
             new("Charge reminders", () => Save(_settings with { ChargeReminders = !_settings.ChargeReminders }), Checked: _settings.ChargeReminders),
             new("Start with Windows", () => StartWithWindows.Enabled = !StartWithWindows.Enabled, Checked: StartWithWindows.Enabled),
             TrayMenuItem.Separator,
