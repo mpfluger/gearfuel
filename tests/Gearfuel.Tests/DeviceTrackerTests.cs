@@ -29,18 +29,24 @@ public class DeviceTrackerTests
     }
 
     [Fact]
-    public void Low_MeansUnderTwoHoursOfUse_OrTwentyPercentOrLess()
+    public void Low_MeansUnderTwoHoursOfUse_OrTwentyPercentOrLess_AndSaysWhich()
     {
-        static bool Low(int percent, TimeLeft? left = null, bool charging = false) =>
-            new DeviceStatus("id", "Device", percent, charging, left, TimeSpan.Zero).Low;
+        // The card shows in red whichever crossed its line: the level, the time left, or both.
+        static (bool Level, bool Time) Low(int percent, TimeLeft? left = null, bool charging = false)
+        {
+            var device = new DeviceStatus("id", "Device", percent, charging, left, TimeSpan.Zero);
+            Assert.Equal(device.LowLevel || device.LowTime, device.Low);
+            return (device.LowLevel, device.LowTime);
+        }
 
-        Assert.True(Low(20)); // before the pace is known, too
-        Assert.False(Low(21));
-        Assert.True(Low(20, new(TimeSpan.FromHours(30)))); // plenty of use left, but nearly empty
-        Assert.True(Low(40, new(TimeSpan.FromHours(1.9))));
-        Assert.False(Low(40, new(TimeSpan.FromHours(2))));
-        Assert.False(Low(40, new(TimeSpan.FromHours(1.9), AtLeast: true))); // may last much longer
-        Assert.False(Low(15, charging: true));
+        Assert.Equal((true, false), Low(20)); // before the pace is known, too
+        Assert.Equal((false, false), Low(21));
+        Assert.Equal((true, false), Low(20, new(TimeSpan.FromHours(30)))); // plenty of use left, but nearly empty
+        Assert.Equal((false, true), Low(40, new(TimeSpan.FromHours(1.9))));
+        Assert.Equal((true, true), Low(15, new(TimeSpan.FromHours(1))));
+        Assert.Equal((false, false), Low(40, new(TimeSpan.FromHours(2))));
+        Assert.Equal((false, false), Low(40, new(TimeSpan.FromHours(1.9), AtLeast: true))); // may last much longer
+        Assert.Equal((false, false), Low(15, new(TimeSpan.FromHours(1)), charging: true));
     }
 
     [Fact]

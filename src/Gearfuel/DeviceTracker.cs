@@ -11,17 +11,20 @@ sealed record DeviceStatus(string Id, string Name, int Percent, bool Charging, T
     // devices that report only a few levels report "low" as 20%.
     const int LowPercent = 20;
     // Less than a session of use, e.g. an evening's play.
-    static readonly TimeSpan LowUse = TimeSpan.FromHours(2);
+    static readonly TimeSpan Session = TimeSpan.FromHours(2);
     // Devices that stop answering are often just asleep, so their last level stays as is for a while.
     static readonly TimeSpan UnreachableAfter = TimeSpan.FromMinutes(15);
 
     public bool Unreachable => SinceSeen > UnreachableAfter;
 
-    /// <summary>
-    /// Nearly empty, or known to last less than a session of use. A floor doesn't count: the device may last much
-    /// longer.
-    /// </summary>
-    public bool Low => !Charging && (Percent <= LowPercent || TimeLeft is { AtLeast: false } left && left.Duration < LowUse);
+    /// <summary>Nearly empty, or known to last less than a session of use.</summary>
+    public bool Low => LowLevel || LowTime;
+
+    /// <summary>At 20% or less, while not charging.</summary>
+    public bool LowLevel => !Charging && Percent <= LowPercent;
+
+    /// <summary>Known to last less than a session of use. A floor doesn't count: the device may last much longer.</summary>
+    public bool LowTime => !Charging && TimeLeft is { AtLeast: false } left && left.Duration < Session;
 
     public Tone Tone => Charging ? Tone.Charging : Low ? Tone.Low : Unreachable ? Tone.Unreachable : Tone.Normal;
 

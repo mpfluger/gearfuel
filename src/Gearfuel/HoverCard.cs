@@ -9,15 +9,20 @@ sealed partial class HoverCard : Form
     static readonly bool RoundsCorners = Environment.OSVersion.Version.Build >= 22000;
 
     // Layout in pixels at 100% scaling.
-    const int Width100 = 300, Padding100 = 10, HeaderHeight100 = 18, RowHeight100 = 26, Marker100 = 16, Gap100 = 10;
-    const int PercentColumn100 = 40, TimeColumn100 = 76, PaceColumn100 = 70;
+    const int Padding100 = 10, HeaderHeight100 = 18, RowHeight100 = 26, Marker100 = 16, Gap100 = 10;
+    // The name column is as wide as the longest name, up to this; the others are as wide as their longest values.
+    const int MaxName100 = 220, PercentColumn100 = 40, TimeColumn100 = 76, PaceColumn100 = 70;
+    const string NoDevices = "No devices with a battery found";
     // Beyond this, how long a device lasts no longer matters for when to charge it.
     static readonly TimeSpan MaxPace = TimeSpan.FromDays(12 * 7);
 
     const TextFormatFlags Line = TextFormatFlags.SingleLine | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix;
 
     IReadOnlyList<DeviceStatus> _devices = [];
-    bool _showsPace;
+    Columns _layout;
+
+    /// <summary>Where each column starts, in pixels for the card's monitor.</summary>
+    internal readonly record struct Columns(Size Size, int NameX, int NameWidth, int PercentX, int TimeX, int PaceX, bool ShowsPace);
 
     public HoverCard()
     {
@@ -55,10 +60,9 @@ sealed partial class HoverCard : Form
     public void ShowNear(Point pointer, IReadOnlyList<DeviceStatus> devices, bool showsPace)
     {
         _devices = devices;
-        _showsPace = ShowsPaceColumn(devices, showsPace);
-        var width = Width100 + (showsPace ? Gap100 + PaceColumn100 : 0);
-        var height = 2 * Padding100 + (devices.Count > 0 ? HeaderHeight100 + devices.Count * RowHeight100 : RowHeight100);
-        var size = new Size(Scale(width), Scale(height));
+        using (var font = CardFont())
+            _layout = Arrange(devices, showsPace, Scale, text => TextRenderer.MeasureText(text, font, Size.Empty, Line).Width);
+        var size = _layout.Size;
         var area = Screen.FromPoint(pointer).WorkingArea;
         var margin = Scale(8);
         var x = Math.Clamp(pointer.X - size.Width / 2, area.Left + margin, area.Right - size.Width - margin);
@@ -76,8 +80,7 @@ sealed partial class HoverCard : Form
     protected override void OnPaint(PaintEventArgs e)
     {
         var g = e.Graphics;
-        // Sized in pixels for this window's monitor; points would follow the system DPI instead.
-        using var font = new Font("Segoe UI", Scale(12), GraphicsUnit.Pixel);
+        using var font = CardFont();
         g.Clear(Theme.Background);
         if (!RoundsCorners)
         {
@@ -85,17 +88,13 @@ sealed partial class HoverCard : Form
             g.DrawRectangle(border, 0, 0, Width - 1, Height - 1);
         }
 
-        int padding = Scale(Padding100), header = Scale(HeaderHeight100), rowHeight = Scale(RowHeight100), marker = Scale(Marker100), gap = Scale(Gap100);
+        int padding = Scale(Padding100), header = Scale(HeaderHeight100), rowHeight = Scale(RowHeight100), marker = Scale(Marker100);
         int percentWidth = Scale(PercentColumn100), timeWidth = Scale(TimeColumn100), paceWidth = Scale(PaceColumn100);
-        var paceX = Width - padding - paceWidth;
-        var timeX = (_showsPace ? paceX - gap : Width - padding) - timeWidth;
-        var percentX = timeX - gap - percentWidth;
-        var nameX = padding + marker + gap;
-        var nameWidth = percentX - gap - nameX;
+        var (_, nameX, nameWidth, percentX, timeX, paceX, showsPace) = _layout;
 
         if (_devices.Count == 0)
         {
-            TextRenderer.DrawText(g, "No devices with a battery found", font, new Rectangle(padding, padding, Width - 2 * padding, rowHeight), Theme.SecondaryText, Line);
+            TextRenderer.DrawText(g, NoDevices, font, new Rectangle(padding, padding, Width - 2 * padding, rowHeight), Theme.SecondaryText, Line);
             return;
         }
 
@@ -103,45 +102,54 @@ sealed partial class HoverCard : Form
         using (var small = new Font("Segoe UI", Scale(11), GraphicsUnit.Pixel))
         {
             TextRenderer.DrawText(g, "use left", small, new Rectangle(timeX, padding, timeWidth, header), Theme.SecondaryText, Line | TextFormatFlags.Right);
-            if (_showsPace) TextRenderer.DrawText(g, "at your pace", small, new Rectangle(paceX, padding, paceWidth, header), Theme.SecondaryText, Line | TextFormatFlags.Right);
+            if (showsPace) TextRenderer.DrawText(g, "at your pace", small, new Rectangle(paceX, padding, paceWidth, header), Theme.SecondaryText, Line | TextFormatFlags.Right);
         }
 
         for (var i = 0; i < _devices.Count; i++)
         {
             var device = _devices[i];
             var y = padding + header + i * rowHeight;
-            DrawMarker(g, i, new RectangleF(padding, y + (rowHeight - marker) / 2f, marker, marker));
+            // The same ring as in the tray icon, for every device: its level, in its color.
+            RingIcon.Draw(g, new RectangleF(padding, y + (rowHeight - marker) / 2f, marker, marker), RingIcon.For(device), inner: null);
 
+            // The ring says a device is low; red text says why: its level, its time left, or both.
             var textColor = device.Unreachable ? Theme.SecondaryText : Theme.Text;
-            var levelColor = device.Low || device.Charging ? Theme.For(device.Tone) : textColor;
+            var levelColor = device.Charging || device.LowLevel ? Theme.For(device.Tone) : textColor;
+            var timeColor = device.LowTime ? Theme.For(device.Tone) : Theme.SecondaryText;
             TextRenderer.DrawText(g, device.Name, font, new Rectangle(nameX, y, nameWidth, rowHeight), textColor, Line | TextFormatFlags.EndEllipsis);
             TextRenderer.DrawText(g, device.Level, font, new Rectangle(percentX, y, percentWidth, rowHeight), levelColor, Line | TextFormatFlags.Right);
-            TextRenderer.DrawText(g, TimeColumn(device), font, new Rectangle(timeX, y, timeWidth, rowHeight), device.Low ? levelColor : Theme.SecondaryText, Line | TextFormatFlags.Right);
-            // Only the hours of use turn red: they alone decide when a device needs charging.
-            if (_showsPace) TextRenderer.DrawText(g, PaceColumn(device), font, new Rectangle(paceX, y, paceWidth, rowHeight), Theme.SecondaryText, Line | TextFormatFlags.Right);
+            TextRenderer.DrawText(g, TimeColumn(device), font, new Rectangle(timeX, y, timeWidth, rowHeight), timeColor, Line | TextFormatFlags.Right);
+            // Never red: the hours of use alone decide when a device needs charging.
+            if (showsPace) TextRenderer.DrawText(g, PaceColumn(device), font, new Rectangle(paceX, y, paceWidth, rowHeight), Theme.SecondaryText, Line | TextFormatFlags.Right);
         }
     }
 
-    // Shows which ring in the tray icon belongs to the row's device; devices without a ring get a dot.
-    void DrawMarker(Graphics g, int row, RectangleF bounds)
+    /// <summary>
+    /// Sizes the card to what it shows: the name column fits the longest name, up to a limit, and the pace column is
+    /// there only once a device has a pace. Painting uses the same positions.
+    /// </summary>
+    /// <param name="scale">From pixels at 100% to pixels on the card's monitor.</param>
+    /// <param name="measure">A text's width in the card's font.</param>
+    internal static Columns Arrange(IReadOnlyList<DeviceStatus> devices, bool showsPace, Func<int, int> scale, Func<string, int> measure)
     {
-        var device = _devices[row];
-        var track = new Ring(0, Tone.Unreachable);
-        switch (row)
-        {
-            case 0:
-                RingIcon.Draw(g, bounds, RingIcon.For(device), _devices.Count > 1 ? track : null);
-                break;
-            case 1:
-                RingIcon.Draw(g, bounds, track, RingIcon.For(device));
-                break;
-            default:
-                var dot = bounds.Width / 4;
-                using (var brush = new SolidBrush(Theme.SecondaryText))
-                    g.FillEllipse(brush, bounds.X + (bounds.Width - dot) / 2, bounds.Y + (bounds.Height - dot) / 2, dot, dot);
-                break;
-        }
+        var padding = scale(Padding100);
+        if (devices.Count == 0)
+            return new(new(padding + measure(NoDevices) + padding, padding + scale(RowHeight100) + padding), padding, measure(NoDevices), 0, 0, 0, false);
+
+        var shows = ShowsPaceColumn(devices, showsPace);
+        var gap = scale(Gap100);
+        var nameX = padding + scale(Marker100) + gap;
+        var nameWidth = Math.Min(devices.Max(d => measure(d.Name)), scale(MaxName100));
+        var percentX = nameX + nameWidth + gap;
+        var timeX = percentX + scale(PercentColumn100) + gap;
+        var paceX = timeX + scale(TimeColumn100) + gap;
+        var width = (shows ? paceX + scale(PaceColumn100) : timeX + scale(TimeColumn100)) + padding;
+        var height = padding + scale(HeaderHeight100) + devices.Count * scale(RowHeight100) + padding;
+        return new(new(width, height), nameX, nameWidth, percentX, timeX, paceX, shows);
     }
+
+    // Sized in pixels for this window's monitor; points would follow the system DPI instead.
+    Font CardFont() => new("Segoe UI", Scale(12), GraphicsUnit.Pixel);
 
     internal static string TimeColumn(DeviceStatus device) => device switch
     {

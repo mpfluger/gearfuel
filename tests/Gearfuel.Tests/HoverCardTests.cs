@@ -21,6 +21,24 @@ public class HoverCardTests
     }
 
     [Fact]
+    public void Card_FitsTheLongestName_UpToALimit_AndKeepsItWhenThePaceColumnAppears()
+    {
+        static int Measure(string text) => text.Length * 6;
+        DeviceStatus mouse = new("mouse", "Razer DeathAdder V3 HyperSpeed", 34, false, new(TimeSpan.FromHours(42)), TimeSpan.Zero);
+        DeviceStatus keys = new("keys", "PRO X TKL", 48, false, new(TimeSpan.FromHours(65)), TimeSpan.Zero);
+
+        var learning = HoverCard.Arrange([keys, mouse], showsPace: true, scale: px => px, Measure);
+        var paced = HoverCard.Arrange([keys, mouse with { AtYourPace = new(TimeSpan.FromDays(9)) }], showsPace: true, scale: px => px, Measure);
+        var longName = HoverCard.Arrange([mouse with { Name = "Razer DeathAdder V3 HyperSpeed Wireless Gaming Mouse" }], showsPace: true, scale: px => px, Measure);
+
+        Assert.Equal(Measure(mouse.Name), learning.NameWidth);
+        Assert.False(learning.ShowsPace);
+        Assert.Equal(learning.NameWidth, paced.NameWidth); // the card grows instead of cutting names short
+        Assert.True(paced.Size.Width > learning.Size.Width);
+        Assert.Equal(220, longName.NameWidth);
+    }
+
+    [Fact]
     public void PaceColumn_ShowsOnceADeviceHasAPace_IfChosen()
     {
         DeviceStatus learning = new("mouse", "Razer DeathAdder V3 HyperSpeed", 34, false, new(TimeSpan.FromHours(42)), TimeSpan.Zero);
