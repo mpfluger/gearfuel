@@ -4,7 +4,7 @@ namespace Gearfuel;
 
 /// <summary>
 /// The notification-area icon, through Shell_NotifyIcon directly rather than WinForms' NotifyIcon. Version 4 of that
-/// API names the icon for screen readers without showing a tooltip over the card, and reports keyboard use.
+/// API tells a click from a right-click or the menu key, by mouse or keyboard alike.
 /// </summary>
 sealed unsafe partial class TrayIcon : NativeWindow, IDisposable
 {
@@ -17,11 +17,11 @@ sealed unsafe partial class TrayIcon : NativeWindow, IDisposable
     string _text = "Gearfuel";
     bool _shown;
 
-    /// <summary>Clicked with either button, or chosen with the keyboard (true).</summary>
-    public event Action<bool>? Activated;
+    /// <summary>Clicked, or chosen with Enter or Space.</summary>
+    public event Action? Clicked;
 
-    /// <summary>The pointer moved over the icon.</summary>
-    public event Action? Hovered;
+    /// <summary>Right-clicked, or Shift+F10 or the menu key pressed on it.</summary>
+    public event Action? MenuRequested;
 
     public TrayIcon(Icon icon)
     {
@@ -39,7 +39,7 @@ sealed unsafe partial class TrayIcon : NativeWindow, IDisposable
         }
     }
 
-    /// <summary>What screen readers say for the icon. It isn't shown as a tooltip.</summary>
+    /// <summary>The icon's tooltip, which screen readers say for it too.</summary>
     public string Text
     {
         get => _text;
@@ -90,14 +90,11 @@ sealed unsafe partial class TrayIcon : NativeWindow, IDisposable
         {
             switch ((int)m.LParam & 0xFFFF)
             {
-                case WmMouseMove:
-                    Hovered?.Invoke();
+                case NinSelect or NinKeySelect:
+                    Clicked?.Invoke();
                     break;
-                case NinKeySelect:
-                    Activated?.Invoke(true);
-                    break;
-                case NinSelect or WmContextMenu:
-                    Activated?.Invoke(false);
+                case WmContextMenu:
+                    MenuRequested?.Invoke();
                     break;
             }
             return;
@@ -127,7 +124,8 @@ sealed unsafe partial class TrayIcon : NativeWindow, IDisposable
             Size = sizeof(NotifyIconData),
             Window = Handle,
             Id = IconId,
-            Flags = flags | NifMessage | NifIcon | NifTip,
+            // Version 4 shows the tooltip only when asked to.
+            Flags = flags | NifMessage | NifIcon | NifTip | NifShowTip,
             CallbackMessage = CallbackMessage,
             Icon = _icon.Handle,
         };
@@ -154,9 +152,9 @@ sealed unsafe partial class TrayIcon : NativeWindow, IDisposable
     }
 
     const uint NimAdd = 0, NimModify = 1, NimDelete = 2, NimSetVersion = 4;
-    const uint NifMessage = 0x1, NifIcon = 0x2, NifTip = 0x4, NifInfo = 0x10;
+    const uint NifMessage = 0x1, NifIcon = 0x2, NifTip = 0x4, NifInfo = 0x10, NifShowTip = 0x80;
     const uint NiifRespectQuietTime = 0x80;
-    const int WmMouseMove = 0x200, WmContextMenu = 0x7B, NinSelect = 0x400, NinKeySelect = 0x401;
+    const int WmContextMenu = 0x7B, NinSelect = 0x400, NinKeySelect = 0x401;
 
     [StructLayout(LayoutKind.Sequential)]
     struct NotifyIconData

@@ -2,7 +2,7 @@ using System.Drawing;
 
 namespace Gearfuel.Tests;
 
-public class HoverCardTests
+public class FlyoutTests
 {
     static readonly DeviceStatus Mouse = new("mouse", "Razer DeathAdder V3 HyperSpeed", 34, false, new(TimeSpan.FromHours(42)), TimeSpan.Zero);
 
@@ -10,7 +10,7 @@ public class HoverCardTests
     public void UseColumn_ShowsWhatIsKnownAboutTheBattery()
     {
         static (string, string)? Use(int percent = 60, bool charging = false, TimeLeft? left = null, int minutesSinceSeen = 0) =>
-            HoverCard.UseColumn(new("id", "Device", percent, charging, left, TimeSpan.FromMinutes(minutesSinceSeen)));
+            Flyout.UseColumn(new("id", "Device", percent, charging, left, TimeSpan.FromMinutes(minutesSinceSeen)));
 
         Assert.Equal(("Charging", "Full"), Use(100, charging: true));
         Assert.Equal(("Remaining", "Learning…"), Use());
@@ -28,7 +28,7 @@ public class HoverCardTests
     [Fact]
     public void PaceColumn_ShowsHowLongTheUseLeftLasts_AtTheUsualUse()
     {
-        static string? Pace(TimeLeft? pace) => HoverCard.PaceColumn(Mouse with { AtYourPace = pace })?.Value;
+        static string? Pace(TimeLeft? pace) => Flyout.PaceColumn(Mouse with { AtYourPace = pace })?.Value;
 
         Assert.Null(Pace(null)); // not used on a whole day yet, or charging
         Assert.Equal("18h", Pace(new(TimeSpan.FromHours(18))));
@@ -41,23 +41,23 @@ public class HoverCardTests
     [Fact]
     public void Card_FitsTheLongestName_UpToALimit_AndLinesUpTheColumnsOnEveryTile()
     {
-        static int Measure(string text, HoverCard.Kind kind) => text.Length * 9;
+        static int Measure(string text, Flyout.Kind kind) => text.Length * 9;
         DeviceStatus keys = new("keys", "PRO X TKL", 48, false, new(TimeSpan.FromHours(65)), TimeSpan.Zero);
         var paced = Mouse with { AtYourPace = new(TimeSpan.FromDays(9)) };
 
-        var learning = HoverCard.Arrange([keys, Mouse], scale: px => px, Measure);
-        var withPace = HoverCard.Arrange([keys, paced], scale: px => px, Measure);
-        var longName = HoverCard.Arrange([Mouse with { Name = "Razer DeathAdder V3 HyperSpeed Wireless Gaming Mouse" }], scale: px => px, Measure);
+        var learning = Flyout.Arrange([keys, Mouse], scale: px => px, Measure);
+        var withPace = Flyout.Arrange([keys, paced], scale: px => px, Measure);
+        var longName = Flyout.Arrange([Mouse with { Name = "Razer DeathAdder V3 HyperSpeed Wireless Gaming Mouse" }], scale: px => px, Measure);
 
-        Assert.Equal(Measure(Mouse.Name, HoverCard.Kind.Name), learning.TextWidth); // the name's whole width
+        Assert.Equal(Measure(Mouse.Name, Flyout.Kind.Name), learning.TextWidth); // the name's whole width
         Assert.Equal(2, learning.ColumnX.Length); // no device has a pace yet
         Assert.Equal(3, withPace.ColumnX.Length);
         Assert.Equal(320, longName.TextWidth); // cut short past the limit
 
         // Each column starts past the widest text of the one before it: "Until empty" is never cut short.
-        Assert.True(withPace.ColumnX[1] >= Measure("Battery", HoverCard.Kind.Label) + 16);
-        Assert.True(withPace.ColumnX[2] >= withPace.ColumnX[1] + Measure("Remaining", HoverCard.Kind.Label) + 16);
-        Assert.True(withPace.ColumnX[2] + Measure("Until empty", HoverCard.Kind.Label) <= withPace.TextWidth);
+        Assert.True(withPace.ColumnX[1] >= Measure("Battery", Flyout.Kind.Label) + 16);
+        Assert.True(withPace.ColumnX[2] >= withPace.ColumnX[1] + Measure("Remaining", Flyout.Kind.Label) + 16);
+        Assert.True(withPace.ColumnX[2] + Measure("Until empty", Flyout.Kind.Label) <= withPace.TextWidth);
     }
 
     [Theory]
@@ -72,17 +72,17 @@ public class HoverCardTests
     public void Tile_TextStartsAndEndsWhereTheRingDoes(int scaling, bool windows11)
     {
         int Scale(int pixels) => (int)Math.Round(pixels * scaling / 100f);
-        var style = windows11 ? HoverCard.Style.Windows11 : HoverCard.Style.Windows10;
+        var style = windows11 ? Flyout.Style.Windows11 : Flyout.Style.Windows10;
         // Full, so the ring's own color reaches its bottom, rather than its faint track.
         var device = Mouse with { Percent = 100, AtYourPace = new(TimeSpan.FromDays(9)) };
-        using var fonts = new HoverCard.Fonts(Scale, style);
-        var layout = HoverCard.Arrange([device], Scale, fonts.Measure);
+        using var fonts = new Flyout.Fonts(Scale, style);
+        var layout = Flyout.Arrange([device], Scale, fonts.Measure);
         var tile = new Rectangle(0, 0, layout.TileWidth, layout.TileHeight);
         using var bitmap = new Bitmap(tile.Width, tile.Height);
         using (var g = Graphics.FromImage(bitmap))
         {
             g.Clear(style.Background);
-            HoverCard.DrawTile(g, device, tile, layout, fonts, Scale, style);
+            Flyout.DrawTile(g, device, tile, layout, fonts, Scale, style);
         }
 
         var ringRight = Scale(14) + Scale(52);
@@ -93,47 +93,48 @@ public class HoverCardTests
     }
 
     [Fact]
-    public void Card_IsTilesOnWindows11_AndFlatRowsOnWindows10()
+    public void Card_ShowsEachDevice_OnABoxOfItsOwn_OnBothWindows()
     {
         int Scale(int pixels) => pixels;
         var devices = new[] { Mouse, Mouse with { Name = "Keyboard" } };
-        foreach (var style in new[] { HoverCard.Style.Windows11, HoverCard.Style.Windows10 })
+        foreach (var style in new[] { Flyout.Style.Windows11, Flyout.Style.Windows10 })
         {
-            using var fonts = new HoverCard.Fonts(Scale, style);
-            var layout = HoverCard.Arrange(devices, Scale, fonts.Measure);
+            using var fonts = new Flyout.Fonts(Scale, style);
+            var layout = Flyout.Arrange(devices, Scale, fonts.Measure);
             using var bitmap = new Bitmap(layout.Size.Width, layout.Size.Height);
             using (var g = Graphics.FromImage(bitmap))
-                HoverCard.DrawCard(g, layout.Size, devices, layout, fonts, Scale, style);
+                Flyout.DrawCard(g, layout.Size, devices, layout, fonts, Scale, style);
 
-            // Halfway down the gap between the two devices, and a third of the way across.
-            var gap = bitmap.GetPixel(layout.Size.Width / 3, 6 + layout.TileHeight + 6 / 2 - 1);
-            // Inside the first device, right of its text.
-            var inside = bitmap.GetPixel(layout.Size.Width - 6 - 4, 6 + layout.TileHeight / 2);
-            if (style.Tiles)
-            {
-                Assert.Equal(Theme.Card.ToArgb(), gap.ToArgb());
-                Assert.Equal(Theme.Tile.ToArgb(), inside.ToArgb());
-            }
-            else
-            {
-                Assert.Equal(Theme.Separator.ToArgb(), gap.ToArgb()); // a hairline between rows
-                Assert.Equal(Theme.Card.ToArgb(), inside.ToArgb()); // no tile behind the device
-            }
+            var boxes = Flyout.Boxes(layout, devices.Length, Scale).ToList();
+            Assert.Equal(2, boxes.Count);
+            // Between the boxes, the card's background; inside one, right of its text, the box.
+            var between = bitmap.GetPixel(layout.Size.Width / 3, boxes[0].Bottom + (boxes[1].Top - boxes[0].Bottom) / 2);
+            var inside = bitmap.GetPixel(boxes[0].Right - 4, boxes[0].Top + boxes[0].Height / 2);
+            Assert.Equal(Theme.Card.ToArgb(), between.ToArgb());
+            Assert.Equal(Theme.Tile.ToArgb(), inside.ToArgb());
         }
     }
 
     [Fact]
-    public void Entrance_FadesIn_AndSettlesIntoPlace_QuicklyAtFirst()
+    public void Card_WithoutDevices_SaysSo_OnABox()
     {
-        var slide = new Size(0, 10);
+        int Scale(int pixels) => pixels;
+        using var fonts = new Flyout.Fonts(Scale, Flyout.Style.Windows10);
+        var layout = Flyout.Arrange([], Scale, fonts.Measure);
 
-        Assert.Equal((0.0, slide), HoverCard.Entrance(0, fromOpacity: 0, slide));
-        Assert.Equal((1.0, Size.Empty), HoverCard.Entrance(1, fromOpacity: 0, slide));
-        var (opacity, offset) = HoverCard.Entrance(0.5, fromOpacity: 0, slide);
-        Assert.True(opacity > 0.8 && offset.Height is > 0 and <= 2); // most of the way by halfway
+        var box = Assert.Single(Flyout.Boxes(layout, 0, Scale));
+        Assert.Equal(layout.Size, new Size(box.Right + 12, box.Bottom + 12));
+    }
 
-        // Coming back while fading out starts from how far it had faded.
-        Assert.Equal(0.6, HoverCard.Entrance(0, fromOpacity: 0.6, Size.Empty).Opacity);
+    [Fact]
+    public void Entrance_ComesIn_AndSettlesIntoPlace_QuicklyAtFirst()
+    {
+        var slide = new Size(0, 300);
+
+        Assert.Equal((0.0, slide), Flyout.Entrance(0, slide));
+        Assert.Equal((1.0, Size.Empty), Flyout.Entrance(1, slide));
+        var (opacity, offset) = Flyout.Entrance(0.5, slide);
+        Assert.True(opacity > 0.8 && offset.Height is > 0 and <= 40); // most of the way by halfway
     }
 
     [Theory]
@@ -146,23 +147,7 @@ public class HoverCardTests
     {
         var screen = new Rectangle(0, 0, 1920, 1080);
 
-        Assert.Equal(new Size(x, y), HoverCard.SlideFrom(screen, new Rectangle(left, top, width, height), distance: 8));
-    }
-
-    [Theory]
-    // Taskbar at the bottom, 40 px tall: the icon at 1700-1724 x 1048-1072, the card on the taskbar to its right.
-    [InlineData(1712, 1060, true)] // on the icon
-    [InlineData(1800, 900, true)] // on the card
-    [InlineData(1720, 1000, true)] // on the desktop between them
-    [InlineData(1712, 700, false)] // above them
-    [InlineData(1850, 1060, false)] // on the clock, under the card
-    [InlineData(1600, 1060, false)] // on another app's icon
-    public void Card_StaysWhileThePointerIsOnTheIcon_TheCard_OrOnItsWayBetween(int x, int y, bool staysOpen)
-    {
-        var icon = new Rectangle(1700, 1048, 24, 24);
-        var card = Rectangle.FromLTRB(1740, 760, 1920, 1040);
-
-        Assert.Equal(staysOpen, HoverCard.KeepsOpen(new Point(x, y), icon, card, new Rectangle(0, 0, 1920, 1040)));
+        Assert.Equal(new Size(x, y), Flyout.SlideFrom(screen, new Rectangle(left, top, width, height), distance: 8));
     }
 
     [Theory]
@@ -174,9 +159,23 @@ public class HoverCardTests
     [InlineData(0, 0, 1920, 1080, 0, 1500, 780)] // a taskbar that hides itself: by the icon, kept on the screen
     public void Card_SitsInTheTaskbarsCorner_LikeWindowsFlyouts(int left, int top, int width, int height, int gap, int x, int y)
     {
-        var placed = HoverCard.Place(new Size(400, 300), icon: new Point(1700, 1060), new Rectangle(0, 0, 1920, 1080), new Rectangle(left, top, width, height), gap);
+        var placed = Flyout.Place(new Size(400, 300), icon: new Point(1700, 1060), new Rectangle(0, 0, 1920, 1080), new Rectangle(left, top, width, height), gap);
 
         Assert.Equal(new Point(x, y), placed.Location);
+    }
+
+    [Fact]
+    public void DeviceLine_ReadsWhatTheCardShows()
+    {
+        var left = new TimeLeft(TimeSpan.FromHours(1));
+        DeviceStatus pad = new("pad", "DualShock 4", 37, false, left, TimeSpan.Zero) { AtYourPace = new(TimeSpan.FromDays(21)) };
+
+        Assert.Equal("DualShock 4: 37%, 1h of use, 3 weeks until empty", Flyout.DeviceLine(pad));
+        Assert.Equal("DualShock 4: 37%, 100h+ of use", Flyout.DeviceLine(pad with { TimeLeft = new(TimeSpan.FromHours(150), AtLeast: true), AtYourPace = null }));
+        Assert.Equal("DualShock 4: 37%", Flyout.DeviceLine(pad with { TimeLeft = null, AtYourPace = null })); // still learning
+        Assert.Equal("DualShock 4: 60%, 40m until full", Flyout.DeviceLine(pad with { Percent = 60, Charging = true, TimeLeft = new(TimeSpan.FromMinutes(40)) }));
+        Assert.Equal("DualShock 4: 60%, charging", Flyout.DeviceLine(pad with { Percent = 60, Charging = true, TimeLeft = null }));
+        Assert.Equal("DualShock 4: 100%, full", Flyout.DeviceLine(pad with { Percent = 100, Charging = true }));
     }
 
     // The first and last rows with a pixel at least halfway from the tile's color to the given one.

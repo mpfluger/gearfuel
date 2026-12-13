@@ -5,7 +5,7 @@
 
 Battery levels of your wireless mice, keyboards, controllers and headsets in one Windows tray icon, with how long each will last.
 
-![Hovering Gearfuel's tray icon shows each device's battery and time left, the rings change color, and a notification says to charge a controller that's running low](docs/demo.gif)
+![Clicking Gearfuel's tray icon shows each device's battery and time left, the rings change color, and a notification says to charge a controller that's running low](docs/demo.gif)
 
 ## Install
 
@@ -32,12 +32,12 @@ Tested with a Razer DeathAdder V3 HyperSpeed and a Logitech PRO X TKL on their r
 
 - The icon has up to two rings: outside, the device that needs charging soonest (the fewest hours of use left once Gearfuel knows its pace, otherwise the lowest level); inside, the next one. A full ring is a full battery; with no devices found, both rings are empty.
 - **Red**: less than 2 hours of use left, or 20% or less. **Green**: charging. **Gray**: no answer for 15 minutes, usually because it's asleep; it keeps its last level and time left, and the card says *Asleep*. After a restart, devices asleep behind a receiver that's plugged in are listed from their last level until they wake, if used in the last 30 days. A device goes away when its connection does, like a controller switched off or a receiver unplugged. Bluetooth devices and Xbox controllers, whose connection Gearfuel can't see, go away after an hour without an answer.
-- Hover the icon for every device, with the ring from the icon, its battery, and its hours of use remaining: how long it lasts while you use it, whether that's all day or once a week (*40h*). Gearfuel learns this from about an hour of use; a device that has barely drained yet shows how long it lasts at least (*100h+*). While charging, it shows the time until full.
+- Click the icon for every device, with the ring from the icon, its battery, and its hours of use remaining: how long it lasts while you use it, whether that's all day or once a week (*40h*). Gearfuel learns this from about an hour of use; a device that has barely drained yet shows how long it lasts at least (*100h+*). While charging, it shows the time until full.
 - Next to it, how long until it's empty at your pace (*9 days*), once a device has been used on a whole day. Red, the order and reminders go by the hours of use alone.
 - When a device turns red, Gearfuel reminds you to charge it once you pause, e.g. when a controller is switched off, and says when a charging one is full. Windows' Focus Assist can hold them back while you play.
-- Readings refresh every minute, right away when a device is plugged in, removed or connects, after waking or unlocking, and when you hover the icon.
+- Readings refresh every minute, right away when a device is plugged in, removed or connects, after waking or unlocking, and when you open the card.
 - Click the icon for *Ring color*, *Charge reminders*, *Start with Windows*, *Copy diagnostics* (what Gearfuel sees and the end of its log, for an issue; the log, of when it started and exited and any problems, is in `%LOCALAPPDATA%\Gearfuel\gearfuel.log`) and *Exit*. Rings are white or black like other tray icons, or your Windows accent color, blue, purple, pink or yellow. An accent that could be mistaken for red, green or gray falls back to white or black.
-- With the keyboard, press Win+B, move to the icon with the arrow keys, and press Enter for the menu, which then also lists each device with its time left. Screen readers announce every device's level on the icon, and read the menu.
+- Click the icon again, click elsewhere or press Esc to close the card; right-click the icon for the menu. With the keyboard, press Win+B, move to the icon with the arrow keys, and press Enter for the card or the menu key for the menu. Screen readers read every device on the card as it opens.
 
 Everything runs locally. The only network access is a daily check for updates on GitHub.
 

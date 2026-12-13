@@ -48,14 +48,34 @@ static class Theme
     public static Color SecondaryText => IsLight ? Color.FromArgb(0x5F, 0x5F, 0x5F) : Color.FromArgb(0xA6, 0xA6, 0xA6);
     // Menu and card colors follow the Windows 10 taskbar menu.
     public static Color Background => IsLight ? Color.FromArgb(0xF2, 0xF2, 0xF2) : Color.FromArgb(0x2A, 0x2A, 0x2A);
-    /// <summary>Windows 11 rounds its popups and puts their content on cards; Windows 10's are square and flat.</summary>
+    /// <summary>Windows 11 rounds its popups and puts their content on cards; Windows 10 on square boxes.</summary>
     public static readonly bool Windows11 = Environment.OSVersion.Version.Build >= 22000;
 
-    /// <summary>The card shown on hover: Windows 11's flyout color there, the menu's on Windows 10.</summary>
-    public static Color Card => !Windows11 ? Background : IsLight ? Color.FromArgb(0xF9, 0xF9, 0xF9) : Color.FromArgb(0x2C, 0x2C, 0x2C);
+    /// <summary>
+    /// Behind the device boxes on the card: Windows 11's flyout color, or Windows 10's Action Center's, which is see-through
+    /// and blurred with this tint while transparency effects are on.
+    /// </summary>
+    public static Color Card => (Windows11, IsLight) switch
+    {
+        (true, true) => Color.FromArgb(0xF9, 0xF9, 0xF9),
+        (true, false) => Color.FromArgb(0x2C, 0x2C, 0x2C),
+        (false, true) => Color.FromArgb(0xDA, 0xDA, 0xDA),
+        (false, false) => Color.FromArgb(0x1F, 0x1F, 0x1F),
+    };
 
-    /// <summary>A device's tile on Windows 11's card, and its edge, as Windows 11 draws cards.</summary>
-    public static Color Tile => IsLight ? Color.FromArgb(0xFD, 0xFD, 0xFD) : Color.FromArgb(0x38, 0x38, 0x38);
+    /// <summary>A device's box: a card on Windows 11, a notification's box in Action Center on Windows 10.</summary>
+    public static Color Tile => (Windows11, IsLight) switch
+    {
+        (true, true) => Color.FromArgb(0xFD, 0xFD, 0xFD),
+        (true, false) => Color.FromArgb(0x38, 0x38, 0x38),
+        (false, true) => Color.FromArgb(0xF2, 0xF2, 0xF2),
+        (false, false) => Color.FromArgb(0x2D, 0x2D, 0x2D),
+    };
+
+    /// <summary>Windows' "Transparency effects" setting; on, if it can't be read.</summary>
+    public static bool Transparency => Registry.GetValue(@"HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize", "EnableTransparency", 1) is not 0;
+
+    /// <summary>The edge of a card on Windows 11; Windows 10's boxes have none.</summary>
     public static Color TileEdge => IsLight ? Color.FromArgb(0xE5, 0xE5, 0xE5) : Color.FromArgb(0x24, 0x24, 0x24);
     public static Color Hover => IsLight ? Color.FromArgb(0xDA, 0xDA, 0xDA) : Color.FromArgb(0x41, 0x41, 0x41);
     public static Color Separator => IsLight ? Color.FromArgb(0xC4, 0xC4, 0xC4) : Color.FromArgb(0x4F, 0x4F, 0x4F);

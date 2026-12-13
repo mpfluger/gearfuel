@@ -1,15 +1,19 @@
 using System.Diagnostics;
 using System.Drawing.Drawing2D;
+using System.Drawing.Imaging;
 using System.Runtime.InteropServices;
 
 namespace Gearfuel;
 
-/// <summary>Every device on a tile of its own, shown while the pointer rests on the tray icon.</summary>
-sealed partial class HoverCard : Form
+/// <summary>
+/// Every device on a box of its own, opened by clicking the tray icon, as Windows' own flyouts are: in the taskbar's
+/// corner, closed by another click on the icon, a click elsewhere, or Esc.
+/// </summary>
+sealed unsafe partial class Flyout : Form
 {
-    // Layout in pixels at 100% scaling. Each tile: the device's ring, its name beside it, and below the name a column
+    // Layout in pixels at 100% scaling. Each box: the device's ring, its name beside it, and below the name a column
     // for each of its battery, time remaining and days until empty.
-    const int Outer100 = 6, TileGap100 = 6, TilePadding100 = 14;
+    const int Outer100 = 12, TileGap100 = 8, TilePadding100 = 14;
     const int Ring100 = 52, RingGap100 = 14, ColumnGap100 = 16, ValueGap100 = 7;
     // The text beside the ring is at least this wide, so the columns spread out, and names longer than the widest are
     // cut short.
@@ -23,41 +27,51 @@ sealed partial class HoverCard : Form
 
     const TextFormatFlags Line = TextFormatFlags.SingleLine | TextFormatFlags.NoPrefix | TextFormatFlags.NoPadding;
 
-    // The card comes in as Windows' flyouts do, fading in while sliding a little away from the taskbar, and fades
-    // out; only while Windows' animations are on. Updates while it's shown change it in place.
-    static readonly TimeSpan EnterTime = TimeSpan.FromMilliseconds(150), LeaveTime = TimeSpan.FromMilliseconds(100);
+    // How the card comes and goes, while Windows' animations are on. Windows 10's flyouts rise from behind the taskbar
+    // and sink back; Windows 11's fade in while rising a little. Updates while it's open change it in place.
+    static readonly TimeSpan RiseTime = TimeSpan.FromMilliseconds(200), SinkTime = TimeSpan.FromMilliseconds(150);
+    static readonly TimeSpan FadeInTime = TimeSpan.FromMilliseconds(150), FadeOutTime = TimeSpan.FromMilliseconds(100);
     const int Slide100 = 8;
 
+    // On Windows 10 the card is see-through, like Action Center: a layered window, each of whose pixels says how much
+    // shows through, over Windows' blur. On Windows 11 it's an ordinary window, which Windows rounds.
+    readonly bool _layered = !Style.Current.Rounded;
     IReadOnlyList<DeviceStatus> _devices = [];
     Tiles _layout = new(Size.Empty, 0, 0, 0, []);
+    // The card's image, as Windows takes it, made once each time it changes rather than for every frame.
+    nint _canvas;
+    Size _canvasSize;
     readonly System.Windows.Forms.Timer _frames = new() { Interval = 15 };
     readonly Stopwatch _motion = new();
+    TimeSpan _lastFrame;
     Rectangle _target, _area;
     Size _slide;
-    double _fromOpacity;
-    bool _leaving;
+    // How far in the card is, from 0, hidden, to 1, in place; and which way it's going: 1 in, -1 out, 0 at rest.
+    double _shown;
+    int _direction;
 
     /// <summary>The card's size and where each column starts beside the ring, in pixels for the card's monitor.</summary>
     internal sealed record Tiles(Size Size, int TileWidth, int TileHeight, int TextWidth, int[] ColumnX);
 
-    /// <summary>What a tile's text is drawn in.</summary>
+    /// <summary>What a box's text is drawn in.</summary>
     internal enum Kind { Name, Value, Label }
 
     /// <summary>
     /// How the card looks on each Windows, like the flyouts of its own notification area. Windows 11 sets them apart
-    /// from the taskbar and the screen's edge, puts their content on cards with small rounded corners, and sets text in
-    /// Segoe UI Variable at 14 px with names in semibold. Windows 10's sit in the corner, on the taskbar, with no
-    /// border, and list their content flat, in Segoe UI at 15 px with names in regular.
+    /// from the taskbar and the screen's edge, puts their content on cards with small rounded corners and an edge, and
+    /// sets text in Segoe UI Variable at 14 px with names in semibold. Windows 10's sit in the corner, on the taskbar,
+    /// see-through, with their content on square boxes like Action Center's notifications, in Segoe UI at 15 px with
+    /// names in regular.
     /// </summary>
     /// <param name="Gap100">Between the card and the taskbar, and the screen's edge.</param>
-    internal sealed record Style(bool Tiles, int Corner100, int TextSize100, string Font, bool SemiboldNames, int Gap100)
+    internal sealed record Style(bool Rounded, int Corner100, int TextSize100, string Font, bool SemiboldNames, int Gap100)
     {
-        public static readonly Style Windows11 = new(Tiles: true, Corner100: 4, TextSize100: 14, Theme.TextFont, SemiboldNames: true, Gap100: 12);
-        public static readonly Style Windows10 = new(Tiles: false, Corner100: 0, TextSize100: 15, "Segoe UI", SemiboldNames: false, Gap100: 0);
+        public static readonly Style Windows11 = new(Rounded: true, Corner100: 4, TextSize100: 14, Theme.TextFont, SemiboldNames: true, Gap100: 12);
+        public static readonly Style Windows10 = new(Rounded: false, Corner100: 0, TextSize100: 15, "Segoe UI", SemiboldNames: false, Gap100: 0);
         public static Style Current => Theme.Windows11 ? Windows11 : Windows10;
 
-        /// <summary>What's behind a device's ring and text.</summary>
-        public Color Background => Tiles ? Theme.Tile : Theme.Card;
+        /// <summary>What's behind a device's ring and text: its box.</summary>
+        public Color Background => Theme.Tile;
     }
 
     internal sealed class Fonts(Func<int, int> scale, Style style) : IDisposable
@@ -78,31 +92,36 @@ sealed partial class HoverCard : Form
         }
     }
 
-    public HoverCard()
+    public Flyout()
     {
         FormBorderStyle = FormBorderStyle.None;
         ShowInTaskbar = false;
         StartPosition = FormStartPosition.Manual;
         DoubleBuffered = true;
+        Text = "Gearfuel";
         _frames.Tick += (_, _) => Step();
     }
 
-    /// <summary>Shown, or coming in; not while fading out.</summary>
-    public bool IsOpen => Visible && !_leaving;
+    /// <summary>Open, or coming in; not while going.</summary>
+    public bool IsOpen => Visible && _direction >= 0;
+
+    /// <summary>When it was last closed, in <see cref="Environment.TickCount64"/>'s milliseconds.</summary>
+    public long DismissedAt { get; private set; }
 
     protected override void Dispose(bool disposing)
     {
-        if (disposing) _frames.Dispose();
+        if (disposing)
+        {
+            _frames.Dispose();
+        }
+        if (_canvas != 0) DeleteObject(_canvas);
         base.Dispose(disposing);
     }
-
-    // Shown on top without taking focus from the app in use.
-    protected override bool ShowWithoutActivation => true;
 
     protected override void OnHandleCreated(EventArgs e)
     {
         base.OnHandleCreated(e);
-        if (!Theme.Windows11) return;
+        if (_layered) return;
         const int cornerPreference = 33, round = 2;
         var preference = round;
         DwmSetWindowAttribute(Handle, cornerPreference, ref preference, sizeof(int));
@@ -112,19 +131,12 @@ sealed partial class HoverCard : Form
     {
         get
         {
-            const int toolWindow = 0x80, topmost = 0x8, noActivate = 0x8000000;
+            const int toolWindow = 0x80, topmost = 0x8, layered = 0x80000;
             var createParams = base.CreateParams;
-            createParams.ExStyle |= toolWindow | topmost | noActivate;
+            createParams.ExStyle |= toolWindow | topmost | (_layered ? layered : 0);
             return createParams;
         }
     }
-
-    /// <summary>
-    /// Whether the pointer is still on its way between the tray icon and the card, or on either: then the card stays.
-    /// That's the icon, the card, and the desktop between them; not the rest of the taskbar, like the clock.
-    /// </summary>
-    internal static bool KeepsOpen(Point pointer, Rectangle icon, Rectangle card, Rectangle workingArea) =>
-        icon.Contains(pointer) || card.Contains(pointer) || Rectangle.Union(icon, card).Contains(pointer) && workingArea.Contains(pointer);
 
     /// <summary>
     /// Where the card goes: in the corner where the taskbar meets the screen's edge, as Windows' flyouts do, at the end
@@ -145,113 +157,161 @@ sealed partial class HoverCard : Form
         return new Rectangle(Math.Clamp(x, area.Left, Math.Max(area.Left, right)), Math.Clamp(y, area.Top, Math.Max(area.Top, bottom)), size.Width, size.Height);
     }
 
-    /// <summary>Shows the devices next to the tray icon, on the side of the taskbar facing the screen.</summary>
-    /// <param name="pointer">The icon's center.</param>
-    public void ShowNear(Point pointer, IReadOnlyList<DeviceStatus> devices)
+    /// <summary>
+    /// Opens the card by the tray icon, or, while it's open, shows the devices anew in place. It takes the focus, so
+    /// screen readers read it, and a click elsewhere closes it.
+    /// </summary>
+    /// <param name="icon">The icon's center.</param>
+    public void ShowNear(Point icon, IReadOnlyList<DeviceStatus> devices)
     {
         _devices = devices;
-        using (var fonts = new Fonts(Scale, Style.Current))
-            _layout = Arrange(devices, Scale, fonts.Measure);
-        var size = _layout.Size;
-        var screen = Screen.FromPoint(pointer);
-        var area = _area = screen.WorkingArea;
-        _target = Place(size, pointer, screen.Bounds, area, Scale(Style.Current.Gap100));
-        if (!Visible || _leaving)
+        // Screen readers read the window's title as it opens.
+        Text = devices.Count == 0 ? $"Gearfuel. {NoDevices}" : "Gearfuel. " + string.Join(". ", devices.Select(DeviceLine));
+        var style = Style.Current;
+        using (var fonts = new Fonts(Scale, style))
         {
-            // Coming back while fading out fades in again from there, without sliding.
-            _slide = Visible ? Size.Empty : SlideFrom(Screen.FromPoint(pointer).Bounds, area, Scale(Slide100));
-            _fromOpacity = Visible ? Opacity : 0;
-            _leaving = false;
-            if (Animates)
-            {
-                Opacity = _fromOpacity;
-                MoveTo(new Rectangle(_target.Location + _slide, _target.Size));
-                // The clock starts once the card is drawn, which takes a moment the first time: it measures its text.
-                if (!Visible) Show();
-                Update();
-                _motion.Restart();
-                _frames.Start();
-            }
-            else
-            {
-                _frames.Stop();
-                Opacity = 1;
-                MoveTo(_target);
-                if (!Visible) Show();
-            }
+            _layout = Arrange(devices, Scale, fonts.Measure);
+            if (_layered) Render(fonts, style);
         }
-        // Mid-entrance, the next frame goes to the new place.
-        else if (!_frames.Enabled) MoveTo(_target);
+        var screen = Screen.FromPoint(icon);
+        _area = screen.WorkingArea;
+        _target = Place(_layout.Size, icon, screen.Bounds, _area, Scale(style.Gap100));
+
+        if (IsOpen)
+        {
+            if (!_frames.Enabled) DrawAt(1);
+            Invalidate();
+            return;
+        }
+        if (!Visible)
+        {
+            // Windows 10's flyouts rise their whole height, from behind the taskbar; Windows 11's a little.
+            var distance = !_layered ? Scale(Slide100) : SlideFrom(screen.Bounds, _area, 1).Width != 0 ? _target.Width : _target.Height;
+            _slide = SlideFrom(screen.Bounds, _area, distance);
+            _shown = 0;
+            DrawAt(0);
+            Show();
+            // Drawn before the clock starts, which takes a moment the first time: the card measures its text.
+            if (!_layered) Update();
+        }
+        Activate();
+        _direction = 1;
+        if (Animates)
+        {
+            _lastFrame = TimeSpan.Zero;
+            _motion.Restart();
+            _frames.Start();
+        }
+        else
+        {
+            _shown = 1;
+            Settle();
+        }
         // Windows shows a hidden window where it last was in the stack of windows, which can be behind windows
         // activated since, topmost or not; so it's put on top each time.
         const nint top = -1;
         const uint noSize = 0x1, noMove = 0x2, noActivate = 0x10;
         SetWindowPos(Handle, top, 0, 0, 0, 0, noSize | noMove | noActivate);
-        Invalidate();
     }
 
-    /// <summary>Fades the card out, then hides it.</summary>
-    public void FadeOut()
+    /// <summary>Closes the card: it sinks behind the taskbar, or fades out, then hides.</summary>
+    public void Dismiss()
     {
-        if (!Visible || _leaving) return;
-        if (!Animates)
+        if (!IsOpen) return;
+        DismissedAt = Environment.TickCount64;
+        _direction = -1;
+        if (Animates)
         {
-            _frames.Stop();
-            Hide();
-            Opacity = 1;
-            return;
+            _lastFrame = _motion.Elapsed;
+            if (!_frames.Enabled)
+            {
+                _lastFrame = TimeSpan.Zero;
+                _motion.Restart();
+                _frames.Start();
+            }
         }
-        _leaving = true;
-        _fromOpacity = Opacity;
-        _motion.Restart();
-        _frames.Start();
+        else
+        {
+            _shown = 0;
+            Settle();
+        }
+    }
+
+    // A click elsewhere takes the focus away, which closes the card, as with Windows' flyouts.
+    protected override void OnDeactivate(EventArgs e)
+    {
+        base.OnDeactivate(e);
+        Dismiss();
+    }
+
+    protected override bool ProcessCmdKey(ref Message msg, Keys keyData)
+    {
+        if (keyData != Keys.Escape) return base.ProcessCmdKey(ref msg, keyData);
+        Dismiss();
+        return true;
     }
 
     void Step()
     {
-        var progress = Math.Min(1, _motion.Elapsed / (_leaving ? LeaveTime : EnterTime));
-        if (_leaving)
+        var now = _motion.Elapsed;
+        var elapsed = now - _lastFrame;
+        _lastFrame = now;
+        var time = _direction > 0 ? (_layered ? RiseTime : FadeInTime) : _layered ? SinkTime : FadeOutTime;
+        _shown = Math.Clamp(_shown + _direction * (elapsed / time), 0, 1);
+        if (_shown is > 0 and < 1)
         {
-            Opacity = _fromOpacity * (1 - progress);
-            if (progress < 1) return;
-            _frames.Stop();
-            Hide();
-            _leaving = false;
+            DrawAt(_shown);
+            return;
         }
-        else
-        {
-            var (opacity, offset) = Entrance(progress, _fromOpacity, _slide);
-            MoveTo(new Rectangle(_target.Location + offset, _target.Size));
-            Opacity = opacity;
-            if (progress < 1) return;
-            _frames.Stop();
-        }
-        // At rest the card is an ordinary window again, not a see-through one, which Windows 11 rounds and draws
-        // a border around.
-        Opacity = 1;
+        Settle();
     }
 
-    // While coming in, the part of the card over the taskbar is cut off, so it rises from behind it, as Windows 10's
-    // flyouts do.
-    void MoveTo(Rectangle bounds)
+    // Done coming or going: in place, or hidden.
+    void Settle()
     {
-        Bounds = bounds;
-        var shown = Rectangle.Intersect(bounds, _area);
+        _frames.Stop();
+        if (_shown >= 1)
+        {
+            DrawAt(1);
+            _direction = 0;
+            return;
+        }
+        Hide();
+        _direction = 0;
+        // At rest the card is an ordinary window again, not a see-through one, which Windows 11 rounds and draws a
+        // border around.
+        if (!_layered) Opacity = 1;
+    }
+
+    // The card a given way in: short of its place toward the taskbar, the part over the taskbar cut off, so it comes
+    // from behind it; on Windows 11 also partly see-through.
+    void DrawAt(double shown)
+    {
+        var (opacity, offset) = Entrance(shown, _slide);
+        var placed = new Rectangle(_target.Location + offset, _target.Size);
+        var visible = Rectangle.Intersect(placed, _area);
+        if (_layered)
+        {
+            Present(visible.IsEmpty ? placed : visible, visible.IsEmpty ? Point.Empty : (Point)(visible.Location - (Size)placed.Location), visible.IsEmpty ? (byte)0 : (byte)255);
+            return;
+        }
+        Bounds = placed;
         var cut = Region;
-        Region = shown == bounds ? null : new Region(new Rectangle(shown.X - bounds.X, shown.Y - bounds.Y, shown.Width, shown.Height));
+        Region = visible == placed ? null : new Region(new Rectangle(visible.X - placed.X, visible.Y - placed.Y, visible.Width, visible.Height));
         cut?.Dispose();
+        Opacity = shown >= 1 ? 1 : opacity;
     }
 
     /// <summary>
-    /// How far in the card is, and how far short of its place, a given way through coming in: quickly at first, then
-    /// settling, like Windows' own flyouts.
+    /// How far in the card looks, and how far short of its place it is, a given way in: quickly at first, then settling,
+    /// like Windows' own flyouts; going, the same way back.
     /// </summary>
-    /// <param name="progress">From 0, as it starts, to 1, in place.</param>
-    internal static (double Opacity, Size Offset) Entrance(double progress, double fromOpacity, Size slide)
+    /// <param name="shown">From 0, hidden, to 1, in place.</param>
+    internal static (double Opacity, Size Offset) Entrance(double shown, Size slide)
     {
-        var eased = 1 - Math.Pow(1 - progress, 3);
+        var eased = 1 - Math.Pow(1 - shown, 3);
         var left = 1 - eased;
-        return (fromOpacity + (1 - fromOpacity) * eased, new((int)Math.Round(slide.Width * left), (int)Math.Round(slide.Height * left)));
+        return (eased, new((int)Math.Round(slide.Width * left), (int)Math.Round(slide.Height * left)));
     }
 
     /// <summary>Where the card starts, relative to its place: toward the taskbar, whichever edge it's on.</summary>
@@ -273,34 +333,139 @@ sealed partial class HoverCard : Form
         }
     }
 
+    // Windows 10's card is drawn once into an image whose pixels say how much shows through, then shown from it: the
+    // background lets Windows' blur through, and the boxes are solid. Each box is drawn on its own solid image first,
+    // so its text is smoothed against the box, as on any window.
+    void Render(Fonts fonts, Style style)
+    {
+        using var canvas = new Bitmap(_layout.Size.Width, _layout.Size.Height, PixelFormat.Format32bppArgb);
+        var seeThrough = Theme.Transparency;
+        using (var g = Graphics.FromImage(canvas))
+            Compose(g, fonts, style, seeThrough);
+        if (_canvas != 0) DeleteObject(_canvas);
+        _canvas = canvas.GetHbitmap(Color.FromArgb(0));
+        _canvasSize = canvas.Size;
+        Backdrop(seeThrough);
+    }
+
+    void Compose(Graphics g, Fonts fonts, Style style, bool seeThrough)
+    {
+        // Nearly clear rather than clear: Windows sends clicks on clear pixels to the window below.
+        g.Clear(seeThrough ? Color.FromArgb(1, 0, 0, 0) : Theme.Card);
+        foreach (var (tile, device) in Boxes(_layout, _devices.Count, Scale).Select((tile, i) => (tile, i < _devices.Count ? _devices[i] : null)))
+        {
+            using var box = new Bitmap(tile.Width, tile.Height, PixelFormat.Format24bppRgb);
+            using (var b = Graphics.FromImage(box))
+            {
+                b.TextRenderingHint = System.Drawing.Text.TextRenderingHint.ClearTypeGridFit;
+                b.Clear(style.Background);
+                DrawBox(b, device, new Rectangle(Point.Empty, tile.Size), _layout, fonts, Scale, style);
+            }
+            g.DrawImageUnscaled(box, tile.Location);
+        }
+    }
+
+    // Windows 10's blur behind the window, tinted like Action Center; acrylic from version 1803, a plain blur before.
+    void Backdrop(bool seeThrough)
+    {
+        const int accentPolicy = 19, blur = 3, acrylic = 4, none = 0;
+        var tint = Theme.Card;
+        var accent = new AccentPolicy
+        {
+            State = !seeThrough ? none : Environment.OSVersion.Version.Build >= 17134 ? acrylic : blur,
+            // Alpha, blue, green, red: Action Center's tint, mostly covering what's behind.
+            Color = 0xCCu << 24 | (uint)tint.B << 16 | (uint)tint.G << 8 | tint.R,
+        };
+        unsafe
+        {
+            var data = new CompositionAttribute { Attribute = accentPolicy, Data = (nint)(&accent), Size = sizeof(AccentPolicy) };
+            SetWindowCompositionAttribute(Handle, ref data);
+        }
+    }
+
+    // Shows part of the card's image at a given place on screen, at a given opacity.
+    void Present(Rectangle window, Point source, byte alpha)
+    {
+        if (_canvas == 0 || window.Width > _canvasSize.Width || window.Height > _canvasSize.Height) return;
+        var screen = GetDC(0);
+        var memory = CreateCompatibleDC(screen);
+        var previous = SelectObject(memory, _canvas);
+        try
+        {
+            var size = new NativeSize { Width = window.Width, Height = window.Height };
+            var to = new NativePoint { X = window.X, Y = window.Y };
+            var from = new NativePoint { X = source.X, Y = source.Y };
+            const byte sourceAlpha = 1;
+            var blend = new BlendFunction { SourceConstantAlpha = alpha, AlphaFormat = sourceAlpha };
+            const int perPixelAlpha = 2;
+            UpdateLayeredWindow(Handle, screen, ref to, ref size, memory, ref from, 0, ref blend, perPixelAlpha);
+        }
+        finally
+        {
+            SelectObject(memory, previous);
+            DeleteDC(memory);
+            ReleaseDC(0, screen);
+        }
+    }
+
+    protected override void OnPaintBackground(PaintEventArgs e)
+    {
+        if (!_layered) base.OnPaintBackground(e);
+    }
+
     protected override void OnPaint(PaintEventArgs e)
     {
+        if (_layered) return;
         using var fonts = new Fonts(Scale, Style.Current);
         DrawCard(e.Graphics, ClientSize, _devices, _layout, fonts, Scale, Style.Current);
     }
 
-    /// <summary>Draws the card: on Windows 11, a tile for each device; on Windows 10, a row each, between hairlines.</summary>
+    /// <summary>Where each device's box is on the card; with none, the one box that says so.</summary>
+    internal static IEnumerable<Rectangle> Boxes(Tiles layout, int devices, Func<int, int> scale)
+    {
+        var outer = scale(Outer100);
+        for (var i = 0; i < Math.Max(1, devices); i++)
+            yield return new Rectangle(outer, outer + i * (layout.TileHeight + scale(TileGap100)), layout.TileWidth, layout.TileHeight);
+    }
+
+    /// <summary>Draws the card: a box for each device on the card's background.</summary>
     internal static void DrawCard(Graphics g, Size size, IReadOnlyList<DeviceStatus> devices, Tiles layout, Fonts fonts, Func<int, int> scale, Style style)
     {
-        // Windows 11 draws the border of its rounded popups; Windows 10's flyouts have none.
         g.Clear(Theme.Card);
+        var i = 0;
+        foreach (var box in Boxes(layout, devices.Count, scale))
+            DrawBox(g, devices.Count > 0 ? devices[i++] : null, box, layout, fonts, scale, style);
+    }
 
-        var outer = scale(Outer100);
-        var padding = scale(TilePadding100);
-        if (devices.Count == 0)
+    // A device's box, or with none, the box that says no devices were found.
+    static void DrawBox(Graphics g, DeviceStatus? device, Rectangle box, Tiles layout, Fonts fonts, Func<int, int> scale, Style style)
+    {
+        if (device is not null)
         {
-            TextRenderer.DrawText(g, NoDevices, fonts.Label, new Point(padding, padding), Theme.SecondaryText, Line);
+            DrawTile(g, device, box, layout, fonts, scale, style);
             return;
         }
-        var gap = scale(TileGap100);
-        using var separator = new Pen(Theme.Separator);
-        for (var i = 0; i < devices.Count; i++)
+        Fill(g, box, scale, style);
+        var padding = scale(TilePadding100);
+        TextRenderer.DrawText(g, NoDevices, fonts.Label, new Point(box.X + padding, box.Y + padding), Theme.SecondaryText, Line);
+    }
+
+    // A box: on Windows 11 a card with rounded corners and an edge, on Windows 10 square, like a notification.
+    static void Fill(Graphics g, Rectangle box, Func<int, int> scale, Style style)
+    {
+        using var fill = new SolidBrush(style.Background);
+        if (!style.Rounded)
         {
-            var tile = new Rectangle(outer, outer + i * (layout.TileHeight + gap), layout.TileWidth, layout.TileHeight);
-            if (!style.Tiles && i > 0)
-                g.DrawLine(separator, tile.Left + padding, tile.Top - (gap + 1) / 2, tile.Right - padding, tile.Top - (gap + 1) / 2);
-            DrawTile(g, devices[i], tile, layout, fonts, scale, style);
+            g.FillRectangle(fill, box);
+            return;
         }
+        var smoothing = g.SmoothingMode;
+        g.SmoothingMode = SmoothingMode.AntiAlias;
+        using var shape = Rounded(new Rectangle(box.X, box.Y, box.Width - 1, box.Height - 1), scale(style.Corner100));
+        using var edge = new Pen(Theme.TileEdge);
+        g.FillPath(fill, shape);
+        g.DrawPath(edge, shape);
+        g.SmoothingMode = smoothing;
     }
 
     /// <summary>
@@ -312,8 +477,12 @@ sealed partial class HoverCard : Form
     internal static Tiles Arrange(IReadOnlyList<DeviceStatus> devices, Func<int, int> scale, Func<string, Kind, int> measure)
     {
         var padding = scale(TilePadding100);
+        var outer = scale(Outer100);
         if (devices.Count == 0)
-            return new(new(padding + measure(NoDevices, Kind.Label) + padding, 2 * padding + scale(LabelSize100 + 4)), 0, 0, 0, []);
+        {
+            var box = new Size(padding + measure(NoDevices, Kind.Label) + padding, 2 * padding + scale(LabelSize100 + 4));
+            return new(new(outer + box.Width + outer, outer + box.Height + outer), box.Width, box.Height, 0, []);
+        }
 
         var columns = Columns(devices.Any(d => d.AtYourPace is not null));
         var widths = columns.Select(column => devices.Max(d => column(d) is { } cell ? Math.Max(measure(cell.Label, Kind.Label), measure(cell.Value, Kind.Value)) : 0)).ToArray();
@@ -326,7 +495,6 @@ sealed partial class HoverCard : Form
 
         var tileWidth = padding + scale(Ring100) + scale(RingGap100) + text + padding;
         var tileHeight = padding + scale(Ring100) + padding;
-        var outer = scale(Outer100);
         var height = outer + devices.Count * tileHeight + (devices.Count - 1) * scale(TileGap100) + outer;
         return new(new(outer + tileWidth + outer, height), tileWidth, tileHeight, text, x);
     }
@@ -337,16 +505,9 @@ sealed partial class HoverCard : Form
     /// </summary>
     internal static void DrawTile(Graphics g, DeviceStatus device, Rectangle tile, Tiles layout, Fonts fonts, Func<int, int> scale, Style style)
     {
+        Fill(g, tile, scale, style);
         var smoothing = g.SmoothingMode;
         g.SmoothingMode = SmoothingMode.AntiAlias;
-        if (style.Tiles)
-        {
-            using var shape = Rounded(new Rectangle(tile.X, tile.Y, tile.Width - 1, tile.Height - 1), scale(style.Corner100));
-            using var fill = new SolidBrush(Theme.Tile);
-            using var edge = new Pen(Theme.TileEdge);
-            g.FillPath(fill, shape);
-            g.DrawPath(edge, shape);
-        }
 
         var padding = scale(TilePadding100);
         var ring = new Rectangle(tile.X + padding, tile.Y + padding, scale(Ring100), scale(Ring100));
@@ -384,6 +545,20 @@ sealed partial class HoverCard : Form
             TextRenderer.DrawText(g, cell.Value, fonts.Value, new Point(x + layout.ColumnX[i], valueY), valueColor, Line);
             TextRenderer.DrawText(g, cell.Label, fonts.Label, new Point(x + layout.ColumnX[i], labelY), Theme.SecondaryText, Line);
         }
+    }
+
+    /// <summary>A device as screen readers read the card, in its words, e.g. "DualShock 4: 37%, 1h of use, 3 weeks until empty".</summary>
+    internal static string DeviceLine(DeviceStatus device)
+    {
+        var details = device switch
+        {
+            { Charging: true, Percent: >= 100 } => ", full",
+            { Charging: true, TimeLeft: { } left } => $", {TimeText.Short(left.Duration)} until full",
+            { Charging: true } => ", charging",
+            { TimeLeft: not null } => $", {UseColumn(device)?.Value} of use{(PaceColumn(device) is { } pace ? $", {pace.Value} until empty" : "")}",
+            _ => "",
+        };
+        return $"{device.Name}: {device.Level}{details}";
     }
 
     static Func<DeviceStatus, (string Label, string Value)?>[] Columns(bool anyPace) =>
@@ -479,6 +654,68 @@ sealed partial class HoverCard : Form
     }
 
     int Scale(int pixels) => (int)Math.Round(pixels * DeviceDpi / 96f);
+
+    [StructLayout(LayoutKind.Sequential)]
+    struct AccentPolicy
+    {
+        public int State, Flags;
+        public uint Color;
+        public int AnimationId;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    struct CompositionAttribute
+    {
+        public int Attribute;
+        public nint Data;
+        public int Size;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    struct NativePoint
+    {
+        public int X, Y;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    struct NativeSize
+    {
+        public int Width, Height;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    struct BlendFunction
+    {
+        public byte BlendOp, BlendFlags, SourceConstantAlpha, AlphaFormat;
+    }
+
+    [LibraryImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static partial bool SetWindowCompositionAttribute(nint window, ref CompositionAttribute data);
+
+    [LibraryImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static partial bool UpdateLayeredWindow(nint window, nint screen, ref NativePoint position, ref NativeSize size, nint source, ref NativePoint sourcePosition, int key, ref BlendFunction blend, int flags);
+
+    [LibraryImport("user32.dll")]
+    private static partial nint GetDC(nint window);
+
+    [LibraryImport("user32.dll")]
+    private static partial int ReleaseDC(nint window, nint dc);
+
+    [LibraryImport("gdi32.dll")]
+    private static partial nint CreateCompatibleDC(nint dc);
+
+    [LibraryImport("gdi32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static partial bool DeleteDC(nint dc);
+
+    [LibraryImport("gdi32.dll")]
+    private static partial nint SelectObject(nint dc, nint obj);
+
+    [LibraryImport("gdi32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static partial bool DeleteObject(nint obj);
 
     [LibraryImport("user32.dll")]
     [return: MarshalAs(UnmanagedType.Bool)]

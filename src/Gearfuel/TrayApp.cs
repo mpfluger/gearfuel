@@ -4,17 +4,17 @@ using Microsoft.Win32;
 
 namespace Gearfuel;
 
-/// <summary>Polls the battery sources and shows the result as one tray icon, with a card listing every device on hover.</summary>
+/// <summary>Polls the battery sources and shows the result as one tray icon, with a card listing every device on a click.</summary>
 sealed class TrayApp : ApplicationContext
 {
     static readonly TimeSpan PollInterval = TimeSpan.FromMinutes(1);
-    static readonly TimeSpan HoverRefreshAfter = TimeSpan.FromSeconds(5);
+    static readonly TimeSpan OpenRefreshAfter = TimeSpan.FromSeconds(5);
 
     readonly IBatterySource[] _sources;
     readonly Forecast _forecast = new(Forecast.DefaultPath);
     readonly DeviceTracker _tracker;
     readonly TrayIcon _trayIcon = new(RingIcon.Render([]));
-    readonly HoverCard _card = new();
+    readonly Flyout _card = new();
     readonly DeviceWatcher _deviceWatcher = new();
     readonly TrayMenu _menu = new();
     readonly ChargeReminders _reminders = new();
@@ -22,15 +22,11 @@ sealed class TrayApp : ApplicationContext
     readonly System.Windows.Forms.Timer _pollTimer = new() { Interval = (int)PollInterval.TotalMilliseconds };
     // A device that just arrived may not answer yet; a second look a little later catches it.
     readonly System.Windows.Forms.Timer _followUpTimer = new() { Interval = 3000 };
-    // Windows reports the pointer moving over a tray icon, but not leaving it, so the card checks for that itself.
-    readonly System.Windows.Forms.Timer _hoverTimer = new() { Interval = 100 };
-    // The pointer must be gone this long before the card goes, so a wobble on the way to it doesn't close it.
-    static readonly TimeSpan LeaveAfter = TimeSpan.FromMilliseconds(300);
     IReadOnlyList<DeviceStatus> _devices = [];
     DateTimeOffset _lastRefresh;
     string? _listed;
     Rectangle _iconBounds;
-    long _pointerLeftAt;
+    long _cardToggledAt;
     bool _refreshing, _refreshAgain, _menuOpen;
     long _menuClosedAt;
 
@@ -41,9 +37,8 @@ sealed class TrayApp : ApplicationContext
         Theme.RingColor = _settings.RingColor;
 
         // Shown once the first readings are in, rather than flashing empty rings first.
-        _trayIcon.Hovered += ShowCard;
-        _trayIcon.Activated += ShowMenu;
-        _hoverTimer.Tick += (_, _) => HideCardIfPointerLeft();
+        _trayIcon.Clicked += ToggleCard;
+        _trayIcon.MenuRequested += ShowMenu;
 
         _deviceWatcher.Changed += (_, _) =>
         {
@@ -88,7 +83,6 @@ sealed class TrayApp : ApplicationContext
             if (listed != _listed) Diagnostics.Note($"Devices: {(listed.Length > 0 ? listed : "none")}");
             _listed = listed;
             UpdateIcon();
-            _trayIcon.Text = Summary(_devices);
             if (_card.IsOpen) _card.ShowNear(IconCenter, _devices);
             // Shown as notifications, which wait while Focus Assist is on, e.g. during a full-screen game.
             foreach (var reminder in _reminders.Update(_devices))
@@ -135,26 +129,6 @@ sealed class TrayApp : ApplicationContext
         previous.Dispose();
     }
 
-    /// <summary>What screen readers say for the icon, e.g. "Gearfuel: DualShock 4 18%, low; Arctis Nova 7 60%, charging".</summary>
-    internal static string Summary(IReadOnlyList<DeviceStatus> devices) =>
-        devices.Count == 0
-            ? "Gearfuel: no devices with a battery found"
-            : "Gearfuel: " + string.Join("; ", devices.Select(d => $"{d.Name} {(d.Approximate ? "about " : "")}{d.Percent}%{(d.Charging ? ", charging" : d.Low ? ", low" : "")}"));
-
-    /// <summary>A device as the menu lists it, in the card's words, e.g. "DualShock 4: 37%, 1h of use, 3 weeks until empty".</summary>
-    internal static string MenuLine(DeviceStatus device)
-    {
-        var details = device switch
-        {
-            { Charging: true, Percent: >= 100 } => ", full",
-            { Charging: true, TimeLeft: { } left } => $", {TimeText.Short(left.Duration)} until full",
-            { Charging: true } => ", charging",
-            { TimeLeft: not null } => $", {HoverCard.UseColumn(device)?.Value} of use{(HoverCard.PaceColumn(device) is { } pace ? $", {pace.Value} until empty" : "")}",
-            _ => "",
-        };
-        return $"{device.Name}: {device.Level}{details}";
-    }
-
     void OnPowerModeChanged(object? sender, PowerModeChangedEventArgs e)
     {
         if (e.Mode == PowerModes.Resume) _ = RefreshAsync();
@@ -175,7 +149,7 @@ sealed class TrayApp : ApplicationContext
     // Theme, accent color or display scaling changed: redraw with the new colors and icon size.
     void OnAppearanceChanged(object? sender, EventArgs e) => UpdateIcon();
 
-    void ShowMenu(bool withKeyboard)
+    void ShowMenu()
     {
         // Clicking the icon while the menu is open closes the menu, and Windows then passes that same click
         // on to the icon; it must not reopen the menu. Enter can also arrive twice while the menu opens.
@@ -183,14 +157,8 @@ sealed class TrayApp : ApplicationContext
 
         HideCard();
         _menuOpen = true;
-        // Opened with the keyboard, the menu lists each device too, as the card shows only on hover; screen readers
-        // read these lines. With the mouse, the card has shown them already.
-        IEnumerable<TrayMenuItem> devices = !withKeyboard ? []
-            : _devices.Count > 0 ? [.. _devices.Select(d => new TrayMenuItem(MenuLine(d), Enabled: false)), TrayMenuItem.Separator]
-            : [new("No devices with a battery found", Enabled: false), TrayMenuItem.Separator];
         _menu.Show(Cursor.Position,
         [
-            .. devices,
             new($"Gearfuel {AppInfo.Version}", () => Process.Start(new ProcessStartInfo(AppInfo.RepositoryUrl) { UseShellExecute = true })),
             new("Copy diagnostics", CopyDiagnostics),
             TrayMenuItem.Separator,
@@ -242,21 +210,27 @@ sealed class TrayApp : ApplicationContext
         settings.Save(Settings.DefaultPath);
     }
 
-    // The card is placed by the icon, not the pointer, so it stays put while the pointer moves over the icon.
-    void ShowCard()
+    // The card opens from the icon, not the pointer, in the taskbar's corner, as Windows' own flyouts do.
+    void ToggleCard()
     {
-        if (_menuOpen) return;
-        _pointerLeftAt = 0;
-        if (_card.IsOpen) return;
+        // A click on the icon while the card is open first takes the focus from the card, which closes it; that same
+        // click must not open it again. Enter can also arrive twice.
+        var now = Environment.TickCount64;
+        if (_menuOpen || now - _cardToggledAt < 300 || now - _card.DismissedAt < 300) return;
+        _cardToggledAt = now;
+        if (_card.IsOpen)
+        {
+            _card.Dismiss();
+            return;
+        }
         _iconBounds = IconBounds();
-        if (DateTimeOffset.Now - _lastRefresh > HoverRefreshAfter) _ = RefreshAsync();
+        if (DateTimeOffset.Now - _lastRefresh > OpenRefreshAfter) _ = RefreshAsync();
         _card.ShowNear(IconCenter, _devices);
-        _hoverTimer.Start();
     }
 
     Point IconCenter => new(_iconBounds.Left + _iconBounds.Width / 2, _iconBounds.Top + _iconBounds.Height / 2);
 
-    // Where Windows says the icon is; if it can't, an icon's size around the pointer, which is over it.
+    // Where Windows says the icon is; if it can't, an icon's size around the pointer, which clicked it.
     Rectangle IconBounds()
     {
         if (_trayIcon.Bounds is { } bounds) return bounds;
@@ -265,23 +239,7 @@ sealed class TrayApp : ApplicationContext
         return new Rectangle(pointer.X - size.Width, pointer.Y - size.Height, 2 * size.Width, 2 * size.Height);
     }
 
-    void HideCardIfPointerLeft()
-    {
-        var pointer = Cursor.Position;
-        if (HoverCard.KeepsOpen(pointer, _iconBounds, _card.Bounds, Screen.FromPoint(pointer).WorkingArea))
-        {
-            _pointerLeftAt = 0;
-            return;
-        }
-        if (_pointerLeftAt == 0) _pointerLeftAt = Environment.TickCount64;
-        if (Environment.TickCount64 - _pointerLeftAt >= LeaveAfter.TotalMilliseconds) HideCard();
-    }
-
-    void HideCard()
-    {
-        _hoverTimer.Stop();
-        _card.FadeOut();
-    }
+    void HideCard() => _card.Dismiss();
 
     protected override void Dispose(bool disposing)
     {
@@ -297,7 +255,6 @@ sealed class TrayApp : ApplicationContext
             _menu.Dispose();
             _pollTimer.Dispose();
             _followUpTimer.Dispose();
-            _hoverTimer.Dispose();
             _card.Dispose();
             var icon = _trayIcon.Icon;
             _trayIcon.Dispose();
