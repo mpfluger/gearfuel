@@ -75,15 +75,22 @@ static partial class Program
         if (Theme.Windows11)
         {
             var bar = screen.Bounds.Bottom - (screen.Bounds.Bottom - screen.WorkingArea.Bottom) / 2;
-            Reference(new Point(screen.Bounds.Left + 120, bar), Path.Combine(folder, $"windows-taskbar-menu-{theme}.png"));
-            Reference(new Point(screen.Bounds.Right - 128, bar), Path.Combine(folder, $"windows-sound-menu-{theme}.png"));
+            Reference(new Point(screen.Bounds.Left + 120, bar), 60, Path.Combine(folder, $"windows-taskbar-menu-{theme}.png"));
+            Reference(new Point(screen.Bounds.Right - 128, bar), -60, Path.Combine(folder, $"windows-sound-menu-{theme}.png"));
         }
 
-        // The menu waits for a choice; a timer takes the screenshot while it's open, then closes it.
+        // The menu waits for a choice; a timer selects its first item, takes the screenshot, then closes it.
         using var menu = new TrayMenu();
         using var timer = new System.Windows.Forms.Timer { Interval = 1000 };
+        var selected = false;
         timer.Tick += (_, _) =>
         {
+            if (!selected)
+            {
+                selected = true;
+                Press(0x28); // Down
+                return;
+            }
             timer.Stop();
             var area = new Rectangle(icon.X - 360, icon.Y - 360, 400, 400);
             Capture(Rectangle.Intersect(area, screen.Bounds), Path.Combine(folder, $"menu-{theme}.png"));
@@ -104,20 +111,27 @@ static partial class Program
         ]);
     }
 
-    // Right-clicks a spot and captures the screen's lower part with the menu that opens there, then closes it.
-    static void Reference(Point at, string path)
+    // Right-clicks a spot, points at the last item of the menu that opens there, captures the screen's lower part,
+    // then closes the menu.
+    static void Reference(Point at, int across, string path)
     {
         const uint rightDown = 0x8, rightUp = 0x10;
-        const byte escape = 0x1B;
         SetCursorPos(at.X, at.Y);
         mouse_event(rightDown, 0, 0, 0, 0);
         mouse_event(rightUp, 0, 0, 0, 0);
         Wait(1500);
+        SetCursorPos(at.X + across, at.Y - 45);
+        Wait(800);
         var screen = Screen.PrimaryScreen!.Bounds;
         Capture(new Rectangle(screen.Left, screen.Bottom - 420, screen.Width, 420), path);
-        keybd_event(escape, 0, 0, 0);
-        keybd_event(escape, 0, 0x2, 0);
+        Press(0x1B); // Escape
         Wait(500);
+    }
+
+    static void Press(byte key)
+    {
+        keybd_event(key, 0, 0, 0);
+        keybd_event(key, 0, 0x2, 0);
     }
 
     // Every kind of box: low, normal, charging, asleep, and without a level.

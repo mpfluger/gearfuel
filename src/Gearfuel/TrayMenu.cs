@@ -12,20 +12,37 @@ sealed record TrayMenuItem(string Text, Action? Click = null, char? Icon = null,
 }
 
 /// <summary>
-/// The tray icon's menu: a native Windows menu. On Windows 10, Gearfuel draws its items to the measurements and
-/// colors of the taskbar's own menu, as Explorer does. Windows still provides the frame, shadow, submenu arrows and
-/// keyboard handling.
+/// The tray icon's menu: a native Windows menu whose items Gearfuel draws to the measurements and colors of the
+/// taskbar's own menus, as Explorer does, on Windows 10 and Windows 11 alike: Windows' plain menu for apps is more
+/// cramped than either. Windows still provides the frame, shadow, rounded corners and keyboard handling.
 /// </summary>
 sealed unsafe partial class TrayMenu : NativeWindow, IDisposable
 {
     public const char ExitIcon = (char)0xE711; // Segoe icon font: Cancel
     const char CheckIcon = (char)0xE73E, SubmenuIcon = (char)0xE76C; // CheckMark, ChevronRight
 
-    // Measured from the Windows 10 taskbar menu, in pixels at 100% scaling.
-    const int RowHeight = 32, SeparatorHeight = 9, TextIndent = 28, IconColumn = 32, RightPadding = 24, TopPadding = 4, BottomPadding = 8, MinWidth = 180;
+    /// <summary>
+    /// The taskbar menus' measurements, in pixels at 100% scaling, from the menu's frame in. Icons and check marks are
+    /// centered in a column at the left; a submenu's chevron ends <paramref name="ChevronInset"/> from the right.
+    /// </summary>
+    /// <param name="HoverInset">How far in from the row's sides the highlight under the pointer is.</param>
+    internal sealed record Metrics(int RowHeight, int SeparatorHeight, int TextIndent, int IconColumn, int RightPadding, int TopPadding, int BottomPadding,
+        int MinWidth, string Font, float TextSize, float IconSize, int SeparatorInset, int HoverInset, int HoverRadius, int ChevronInset)
+    {
+        // Measured from Windows 10's taskbar menu: square rows across the whole menu, text in Segoe UI at 12 px.
+        public static readonly Metrics Windows10 = new(RowHeight: 32, SeparatorHeight: 9, TextIndent: 28, IconColumn: 32, RightPadding: 24, TopPadding: 4, BottomPadding: 8,
+            MinWidth: 180, Font: "Segoe UI", TextSize: 12, IconSize: 14, SeparatorInset: 8, HoverInset: 0, HoverRadius: 0, ChevronInset: 8);
 
-    // Windows 11 draws native menus in its own modern style already; owner-drawn rows would look out of place there.
-    static readonly bool DrawsItems = Environment.OSVersion.Version.Build < 22000;
+        // Measured from Windows 11's taskbar menus: icons 16 px wide centered 22 px in, text 43 px in, in Segoe UI
+        // Variable at 14 px, rows 31 px apart, separators across the whole menu, 17 px after the longest text; a
+        // highlight inset with rounded corners. Less what Windows' frame takes.
+        public static readonly Metrics Windows11 = new(RowHeight: 31, SeparatorHeight: 5, TextIndent: 37, IconColumn: 39, RightPadding: 14, TopPadding: 0, BottomPadding: 1,
+            MinWidth: 0, Font: Theme.TextFont, TextSize: 14, IconSize: 16, SeparatorInset: 0, HoverInset: 2, HoverRadius: 4, ChevronInset: 12);
+
+        public static Metrics Current => Theme.Windows11 ? Windows11 : Windows10;
+    }
+
+    Metrics _metrics = Metrics.Current;
 
     // Every item of the open menu and its submenus. An item's index here is in its item data in measure and draw
     // messages, and its index + 1 is its command id.
@@ -38,6 +55,7 @@ sealed unsafe partial class TrayMenu : NativeWindow, IDisposable
     public void Show(Point at, IReadOnlyList<TrayMenuItem> items)
     {
         _entries.Clear();
+        _metrics = Metrics.Current;
         _background = CreateSolidBrush(ColorTranslator.ToWin32(Theme.Background));
         var menu = Build(items);
         int command;
@@ -70,15 +88,11 @@ sealed unsafe partial class TrayMenu : NativeWindow, IDisposable
             _entries.Add((item, items, position));
             var flags = (item.IsSeparator ? MfSeparator : 0) | (item.Checked ? MfChecked : 0) | (item.Submenu is null ? 0 : MfPopup);
             var id = item.Submenu is { } submenu ? Build(submenu) : index + 1;
-            if (DrawsItems) AppendMenuW(menu, flags | MfOwnerDraw, id, Describe(item, index));
-            else AppendMenuTextW(menu, flags, id, item.IsSeparator ? null : item.Text);
+            AppendMenuW(menu, flags | MfOwnerDraw, id, Describe(item, index));
         }
-        if (DrawsItems)
-        {
-            // Paints the frame's inner padding in the same color as the items.
-            var info = new MenuInfo { Size = sizeof(MenuInfo), Mask = MimBackground, Background = _background };
-            SetMenuInfo(menu, ref info);
-        }
+        // Paints the frame's inner padding in the same color as the items.
+        var info = new MenuInfo { Size = sizeof(MenuInfo), Mask = MimBackground, Background = _background };
+        SetMenuInfo(menu, ref info);
         return menu;
     }
 
@@ -130,13 +144,13 @@ sealed unsafe partial class TrayMenu : NativeWindow, IDisposable
 
     int S(float pixels) => (int)Math.Round(pixels * Scale);
 
-    Font CreateFont() => new("Segoe UI", 12 * Scale, GraphicsUnit.Pixel); // 9 pt at 100%
+    Font CreateFont() => new(_metrics.Font, _metrics.TextSize * Scale, GraphicsUnit.Pixel);
 
     // The first and last rows of each menu carry its top and bottom padding.
     (int Top, int Bottom) EdgePadding(int index)
     {
         var (_, siblings, position) = _entries[index];
-        return (position == 0 ? S(TopPadding) : 0, position == siblings.Count - 1 ? S(BottomPadding) : 0);
+        return (position == 0 ? S(_metrics.TopPadding) : 0, position == siblings.Count - 1 ? S(_metrics.BottomPadding) : 0);
     }
 
     void Measure(MeasureItem* measure)
@@ -146,9 +160,9 @@ sealed unsafe partial class TrayMenu : NativeWindow, IDisposable
         using var font = CreateFont();
         var widest = siblings.Max(i => TextRenderer.MeasureText(i.Text, font, Size.Empty, TextFormatFlags.NoPrefix).Width);
         // Windows adds room for a check mark, less a pixel, to every owner-drawn item's width; take it back.
-        measure->ItemWidth = (uint)Math.Max(S(MinWidth), S(TextIndent) + widest + S(RightPadding) - (GetSystemMetrics(SmCxMenuCheck) - 1));
+        measure->ItemWidth = (uint)Math.Max(S(_metrics.MinWidth), S(_metrics.TextIndent) + widest + S(_metrics.RightPadding) - (GetSystemMetrics(SmCxMenuCheck) - 1));
         var (top, bottom) = EdgePadding(index);
-        measure->ItemHeight = (uint)(S(item.IsSeparator ? SeparatorHeight : RowHeight) + top + bottom);
+        measure->ItemHeight = (uint)(S(item.IsSeparator ? _metrics.SeparatorHeight : _metrics.RowHeight) + top + bottom);
     }
 
     void Draw(DrawItem* draw)
@@ -165,26 +179,47 @@ sealed unsafe partial class TrayMenu : NativeWindow, IDisposable
         if (selected)
         {
             using var hover = new SolidBrush(Theme.Hover);
-            g.FillRectangle(hover, row);
+            var highlight = Rectangle.Inflate(row, -S(_metrics.HoverInset), -S(_metrics.HoverInset));
+            if (_metrics.HoverRadius == 0) g.FillRectangle(hover, highlight);
+            else
+            {
+                using var shape = Rounded(highlight, S(_metrics.HoverRadius));
+                g.SmoothingMode = SmoothingMode.AntiAlias;
+                g.FillPath(hover, shape);
+            }
         }
 
         if (item.IsSeparator)
         {
             using var line = new Pen(Theme.Separator, Math.Max(1, (int)Scale));
             var y = row.Top + row.Height / 2;
-            g.DrawLine(line, row.Left + S(8), y, row.Right - S(8), y);
+            g.DrawLine(line, row.Left + S(_metrics.SeparatorInset), y, row.Right - S(_metrics.SeparatorInset), y);
             return;
         }
 
         var text = selected ? Theme.HoverText : Theme.Text;
-        if ((item.Checked ? CheckIcon : item.Icon) is { } glyph) DrawGlyph(g, glyph, 14, new RectangleF(row.Left, row.Top, S(IconColumn), row.Height), text);
-        // Ends where the separators do.
-        if (item.Submenu is not null) DrawGlyph(g, SubmenuIcon, 12, new RectangleF(row.Right - S(8 + 7), row.Top, S(7), row.Height), text);
+        if ((item.Checked ? CheckIcon : item.Icon) is { } glyph)
+            DrawGlyph(g, glyph, item.Checked ? 14 : _metrics.IconSize, new RectangleF(row.Left, row.Top, S(_metrics.IconColumn), row.Height), text);
+        if (item.Submenu is not null) DrawGlyph(g, SubmenuIcon, 12, new RectangleF(row.Right - S(_metrics.ChevronInset + 7), row.Top, S(7), row.Height), text);
 
         using var font = CreateFont();
-        var textBounds = Rectangle.FromLTRB(row.Left + S(TextIndent), row.Top, row.Right - S(RightPadding), row.Bottom);
-        TextRenderer.DrawText(g, item.Text, font, textBounds, text, selected ? Theme.Hover : Theme.Background,
+        var textBounds = Rectangle.FromLTRB(row.Left + S(_metrics.TextIndent), row.Top, row.Right - S(_metrics.RightPadding), row.Bottom);
+        // Over a rounded highlight, the text's background isn't all one color, so it's drawn without one there.
+        var textBackground = !selected ? Theme.Background : _metrics.HoverRadius == 0 ? Theme.Hover : Color.Empty;
+        TextRenderer.DrawText(g, item.Text, font, textBounds, text, textBackground,
             TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine | TextFormatFlags.NoPrefix | TextFormatFlags.EndEllipsis);
+    }
+
+    static GraphicsPath Rounded(Rectangle bounds, int radius)
+    {
+        var path = new GraphicsPath();
+        var corner = new Size(2 * radius, 2 * radius);
+        path.AddArc(new Rectangle(bounds.Location, corner), 180, 90);
+        path.AddArc(new Rectangle(new Point(bounds.Right - corner.Width, bounds.Top), corner), 270, 90);
+        path.AddArc(new Rectangle(new Point(bounds.Right - corner.Width, bounds.Bottom - corner.Height), corner), 0, 90);
+        path.AddArc(new Rectangle(new Point(bounds.Left, bounds.Bottom - corner.Height), corner), 90, 90);
+        path.CloseFigure();
+        return path;
     }
 
     // Centered by the glyph's own outline: icon font glyphs don't sit in the middle of their text box.
@@ -269,10 +304,6 @@ sealed unsafe partial class TrayMenu : NativeWindow, IDisposable
     [LibraryImport("user32.dll")]
     [return: MarshalAs(UnmanagedType.Bool)]
     private static partial bool AppendMenuW(nint menu, uint flags, nint id, nint itemData);
-
-    [LibraryImport("user32.dll", EntryPoint = "AppendMenuW", StringMarshalling = StringMarshalling.Utf16)]
-    [return: MarshalAs(UnmanagedType.Bool)]
-    private static partial bool AppendMenuTextW(nint menu, uint flags, nint id, string? text);
 
     [LibraryImport("user32.dll")]
     [return: MarshalAs(UnmanagedType.Bool)]

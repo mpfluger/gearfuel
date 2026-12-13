@@ -52,12 +52,34 @@ static class Theme
 
     public static Color Text => HighContrast ? SystemColors.WindowText : IsLight ? Color.FromArgb(0x1A, 0x1A, 0x1A) : Color.White;
     public static Color SecondaryText => HighContrast ? SystemColors.WindowText : IsLight ? Color.FromArgb(0x5F, 0x5F, 0x5F) : Color.FromArgb(0xA6, 0xA6, 0xA6);
-    // The menu's colors, from the Windows 10 taskbar's own menu.
-    public static Color Background => HighContrast ? SystemColors.Menu : IsLight ? Color.FromArgb(0xF2, 0xF2, 0xF2) : Color.FromArgb(0x2B, 0x2B, 0x2B);
-    public static Color Hover => HighContrast ? SystemColors.Highlight : IsLight ? Color.FromArgb(0xDA, 0xDA, 0xDA) : Color.FromArgb(0x41, 0x41, 0x41);
+    // The menu's colors, from the taskbar's own menus: measured on each Windows, except Windows 11's hover, which is
+    // its design's: white at 6% on dark, black at 3.5% on light.
+    public static Color Background => (Windows11, IsLight) switch
+    {
+        _ when HighContrast => SystemColors.Menu,
+        (true, true) => Color.FromArgb(0xF9, 0xF9, 0xF9),
+        (true, false) => Color.FromArgb(0x2C, 0x2C, 0x2C),
+        (false, true) => Color.FromArgb(0xF2, 0xF2, 0xF2),
+        (false, false) => Color.FromArgb(0x2B, 0x2B, 0x2B),
+    };
+    public static Color Hover => (Windows11, IsLight) switch
+    {
+        _ when HighContrast => SystemColors.Highlight,
+        (true, true) => Color.FromArgb(0xF0, 0xF0, 0xF0),
+        (true, false) => Color.FromArgb(0x39, 0x39, 0x39),
+        (false, true) => Color.FromArgb(0xDA, 0xDA, 0xDA),
+        (false, false) => Color.FromArgb(0x41, 0x41, 0x41),
+    };
     /// <summary>Text on a menu item under the pointer.</summary>
     public static Color HoverText => HighContrast ? SystemColors.HighlightText : Text;
-    public static Color Separator => HighContrast ? SystemColors.GrayText : IsLight ? Color.FromArgb(0xC4, 0xC4, 0xC4) : Color.FromArgb(0x4F, 0x4F, 0x4F);
+    public static Color Separator => (Windows11, IsLight) switch
+    {
+        _ when HighContrast => SystemColors.GrayText,
+        (true, true) => Color.FromArgb(0xEA, 0xEA, 0xEA),
+        (true, false) => Color.FromArgb(0x3D, 0x3D, 0x3D),
+        (false, true) => Color.FromArgb(0xC4, 0xC4, 0xC4),
+        (false, false) => Color.FromArgb(0x4F, 0x4F, 0x4F),
+    };
 
     /// <summary>Windows 11 rounds its popups and puts their content on cards; Windows 10 on square boxes.</summary>
     public static readonly bool Windows11 = Environment.OSVersion.Version.Build >= 22000;
