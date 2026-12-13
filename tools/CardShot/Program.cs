@@ -71,6 +71,14 @@ static partial class Program
             card.Dismiss();
         }
 
+        // Windows' own menus, to compare with: the taskbar's, and the sound icon's.
+        if (Theme.Windows11)
+        {
+            var bar = screen.Bounds.Bottom - (screen.Bounds.Bottom - screen.WorkingArea.Bottom) / 2;
+            Reference(new Point(screen.Bounds.Left + 120, bar), Path.Combine(folder, $"windows-taskbar-menu-{theme}.png"));
+            Reference(new Point(screen.Bounds.Right - 128, bar), Path.Combine(folder, $"windows-sound-menu-{theme}.png"));
+        }
+
         // The menu waits for a choice; a timer takes the screenshot while it's open, then closes it.
         using var menu = new TrayMenu();
         using var timer = new System.Windows.Forms.Timer { Interval = 1000 };
@@ -94,6 +102,22 @@ static partial class Program
             TrayMenuItem.Separator,
             new("Exit", () => { }, TrayMenu.ExitIcon),
         ]);
+    }
+
+    // Right-clicks a spot and captures the screen's lower part with the menu that opens there, then closes it.
+    static void Reference(Point at, string path)
+    {
+        const uint rightDown = 0x8, rightUp = 0x10;
+        const byte escape = 0x1B;
+        SetCursorPos(at.X, at.Y);
+        mouse_event(rightDown, 0, 0, 0, 0);
+        mouse_event(rightUp, 0, 0, 0, 0);
+        Wait(1500);
+        var screen = Screen.PrimaryScreen!.Bounds;
+        Capture(new Rectangle(screen.Left, screen.Bottom - 420, screen.Width, 420), path);
+        keybd_event(escape, 0, 0, 0);
+        keybd_event(escape, 0, 0x2, 0);
+        Wait(500);
     }
 
     // Every kind of box: low, normal, charging, asleep, and without a level.
@@ -138,6 +162,13 @@ static partial class Program
     [LibraryImport("user32.dll")]
     [return: MarshalAs(UnmanagedType.Bool)]
     private static partial bool EndMenu();
+
+    [LibraryImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static partial bool SetCursorPos(int x, int y);
+
+    [LibraryImport("user32.dll")]
+    private static partial void mouse_event(uint flags, int dx, int dy, int data, nint extraInfo);
 
     [LibraryImport("user32.dll", StringMarshalling = StringMarshalling.Utf16)]
     private static partial nint SendMessageTimeoutW(nint window, uint message, nint wParam, string lParam, uint flags, uint timeout, out nint result);
