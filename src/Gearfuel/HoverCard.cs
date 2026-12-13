@@ -32,7 +32,7 @@ sealed partial class HoverCard : Form
     Tiles _layout = new(Size.Empty, 0, 0, 0, []);
     readonly System.Windows.Forms.Timer _frames = new() { Interval = 15 };
     readonly Stopwatch _motion = new();
-    Rectangle _target;
+    Rectangle _target, _area;
     Size _slide;
     double _fromOpacity;
     bool _leaving;
@@ -44,13 +44,16 @@ sealed partial class HoverCard : Form
     internal enum Kind { Name, Value, Label }
 
     /// <summary>
-    /// How the card looks on each Windows: Windows 11 puts a flyout's content on cards with small rounded corners and
-    /// sets text in Segoe UI Variable at 14 px; Windows 10 lists it flat, in Segoe UI at 15 px.
+    /// How the card looks on each Windows, like the flyouts of its own notification area. Windows 11 sets them apart
+    /// from the taskbar and the screen's edge, puts their content on cards with small rounded corners, and sets text in
+    /// Segoe UI Variable at 14 px with names in semibold. Windows 10's sit in the corner, on the taskbar, with no
+    /// border, and list their content flat, in Segoe UI at 15 px with names in regular.
     /// </summary>
-    internal sealed record Style(bool Tiles, int Corner100, int TextSize100, string Font)
+    /// <param name="Gap100">Between the card and the taskbar, and the screen's edge.</param>
+    internal sealed record Style(bool Tiles, int Corner100, int TextSize100, string Font, bool SemiboldNames, int Gap100)
     {
-        public static readonly Style Windows11 = new(Tiles: true, Corner100: 4, TextSize100: 14, Theme.TextFont);
-        public static readonly Style Windows10 = new(Tiles: false, Corner100: 0, TextSize100: 15, "Segoe UI");
+        public static readonly Style Windows11 = new(Tiles: true, Corner100: 4, TextSize100: 14, Theme.TextFont, SemiboldNames: true, Gap100: 12);
+        public static readonly Style Windows10 = new(Tiles: false, Corner100: 0, TextSize100: 15, "Segoe UI", SemiboldNames: false, Gap100: 0);
         public static Style Current => Theme.Windows11 ? Windows11 : Windows10;
 
         /// <summary>What's behind a device's ring and text.</summary>
@@ -59,7 +62,7 @@ sealed partial class HoverCard : Form
 
     internal sealed class Fonts(Func<int, int> scale, Style style) : IDisposable
     {
-        public readonly Font Name = new($"{style.Font} Semibold", scale(style.TextSize100), GraphicsUnit.Pixel);
+        public readonly Font Name = new(style.SemiboldNames ? $"{style.Font} Semibold" : style.Font, scale(style.TextSize100), GraphicsUnit.Pixel);
         public readonly Font Value = new($"{style.Font} Semibold", scale(style.TextSize100), GraphicsUnit.Pixel);
         public readonly Font Label = new(style.Font, scale(LabelSize100), GraphicsUnit.Pixel);
 
@@ -116,18 +119,43 @@ sealed partial class HoverCard : Form
         }
     }
 
-    /// <summary>Shows the devices next to the pointer, on the side of the taskbar facing the screen.</summary>
+    /// <summary>
+    /// Whether the pointer is still on its way between the tray icon and the card, or on either: then the card stays.
+    /// That's the icon, the card, and the desktop between them; not the rest of the taskbar, like the clock.
+    /// </summary>
+    internal static bool KeepsOpen(Point pointer, Rectangle icon, Rectangle card, Rectangle workingArea) =>
+        icon.Contains(pointer) || card.Contains(pointer) || Rectangle.Union(icon, card).Contains(pointer) && workingArea.Contains(pointer);
+
+    /// <summary>
+    /// Where the card goes: in the corner where the taskbar meets the screen's edge, as Windows' flyouts do, at the end
+    /// of the taskbar the icon is on, or by the icon itself when the taskbar hides itself.
+    /// </summary>
+    internal static Rectangle Place(Size size, Point icon, Rectangle screen, Rectangle workingArea, int gap)
+    {
+        var area = Rectangle.Inflate(workingArea, -gap, -gap);
+        var right = area.Right - size.Width;
+        var bottom = area.Bottom - size.Height;
+        var (x, y) = SlideFrom(screen, workingArea, 1) switch
+        {
+            _ when workingArea == screen => (icon.X - size.Width / 2, icon.Y - size.Height / 2),
+            { Height: < 0 } => (right, area.Top), // taskbar at the top
+            { Width: < 0 } => (area.Left, bottom), // on the left
+            _ => (right, bottom), // at the bottom, or on the right
+        };
+        return new Rectangle(Math.Clamp(x, area.Left, Math.Max(area.Left, right)), Math.Clamp(y, area.Top, Math.Max(area.Top, bottom)), size.Width, size.Height);
+    }
+
+    /// <summary>Shows the devices next to the tray icon, on the side of the taskbar facing the screen.</summary>
+    /// <param name="pointer">The icon's center.</param>
     public void ShowNear(Point pointer, IReadOnlyList<DeviceStatus> devices)
     {
         _devices = devices;
         using (var fonts = new Fonts(Scale, Style.Current))
             _layout = Arrange(devices, Scale, fonts.Measure);
         var size = _layout.Size;
-        var area = Screen.FromPoint(pointer).WorkingArea;
-        var margin = Scale(8);
-        var x = Math.Clamp(pointer.X - size.Width / 2, area.Left + margin, area.Right - size.Width - margin);
-        var y = Math.Clamp(pointer.Y - size.Height / 2, area.Top + margin, area.Bottom - size.Height - margin);
-        _target = new Rectangle(new Point(x, y), size);
+        var screen = Screen.FromPoint(pointer);
+        var area = _area = screen.WorkingArea;
+        _target = Place(size, pointer, screen.Bounds, area, Scale(Style.Current.Gap100));
         if (!Visible || _leaving)
         {
             // Coming back while fading out fades in again from there, without sliding.
@@ -137,7 +165,7 @@ sealed partial class HoverCard : Form
             if (Animates)
             {
                 Opacity = _fromOpacity;
-                Bounds = new Rectangle(_target.Location + _slide, _target.Size);
+                MoveTo(new Rectangle(_target.Location + _slide, _target.Size));
                 // The clock starts once the card is drawn, which takes a moment the first time: it measures its text.
                 if (!Visible) Show();
                 Update();
@@ -148,12 +176,12 @@ sealed partial class HoverCard : Form
             {
                 _frames.Stop();
                 Opacity = 1;
-                Bounds = _target;
+                MoveTo(_target);
                 if (!Visible) Show();
             }
         }
         // Mid-entrance, the next frame goes to the new place.
-        else if (!_frames.Enabled) Bounds = _target;
+        else if (!_frames.Enabled) MoveTo(_target);
         // Windows shows a hidden window where it last was in the stack of windows, which can be behind windows
         // activated since, topmost or not; so it's put on top each time.
         const nint top = -1;
@@ -193,7 +221,7 @@ sealed partial class HoverCard : Form
         else
         {
             var (opacity, offset) = Entrance(progress, _fromOpacity, _slide);
-            Bounds = new Rectangle(_target.Location + offset, _target.Size);
+            MoveTo(new Rectangle(_target.Location + offset, _target.Size));
             Opacity = opacity;
             if (progress < 1) return;
             _frames.Stop();
@@ -201,6 +229,17 @@ sealed partial class HoverCard : Form
         // At rest the card is an ordinary window again, not a see-through one, which Windows 11 rounds and draws
         // a border around.
         Opacity = 1;
+    }
+
+    // While coming in, the part of the card over the taskbar is cut off, so it rises from behind it, as Windows 10's
+    // flyouts do.
+    void MoveTo(Rectangle bounds)
+    {
+        Bounds = bounds;
+        var shown = Rectangle.Intersect(bounds, _area);
+        var cut = Region;
+        Region = shown == bounds ? null : new Region(new Rectangle(shown.X - bounds.X, shown.Y - bounds.Y, shown.Width, shown.Height));
+        cut?.Dispose();
     }
 
     /// <summary>
@@ -243,13 +282,8 @@ sealed partial class HoverCard : Form
     /// <summary>Draws the card: on Windows 11, a tile for each device; on Windows 10, a row each, between hairlines.</summary>
     internal static void DrawCard(Graphics g, Size size, IReadOnlyList<DeviceStatus> devices, Tiles layout, Fonts fonts, Func<int, int> scale, Style style)
     {
+        // Windows 11 draws the border of its rounded popups; Windows 10's flyouts have none.
         g.Clear(Theme.Card);
-        // Windows 11 draws the border of its rounded popups; Windows 10's are square, with a drawn border.
-        if (!style.Tiles)
-        {
-            using var border = new Pen(Theme.Border);
-            g.DrawRectangle(border, 0, 0, size.Width - 1, size.Height - 1);
-        }
 
         var outer = scale(Outer100);
         var padding = scale(TilePadding100);

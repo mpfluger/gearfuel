@@ -149,6 +149,36 @@ public class HoverCardTests
         Assert.Equal(new Size(x, y), HoverCard.SlideFrom(screen, new Rectangle(left, top, width, height), distance: 8));
     }
 
+    [Theory]
+    // Taskbar at the bottom, 40 px tall: the icon at 1700-1724 x 1048-1072, the card on the taskbar to its right.
+    [InlineData(1712, 1060, true)] // on the icon
+    [InlineData(1800, 900, true)] // on the card
+    [InlineData(1720, 1000, true)] // on the desktop between them
+    [InlineData(1712, 700, false)] // above them
+    [InlineData(1850, 1060, false)] // on the clock, under the card
+    [InlineData(1600, 1060, false)] // on another app's icon
+    public void Card_StaysWhileThePointerIsOnTheIcon_TheCard_OrOnItsWayBetween(int x, int y, bool staysOpen)
+    {
+        var icon = new Rectangle(1700, 1048, 24, 24);
+        var card = Rectangle.FromLTRB(1740, 760, 1920, 1040);
+
+        Assert.Equal(staysOpen, HoverCard.KeepsOpen(new Point(x, y), icon, card, new Rectangle(0, 0, 1920, 1040)));
+    }
+
+    [Theory]
+    [InlineData(0, 0, 1920, 1040, 0, 1520, 740)] // taskbar at the bottom: in the bottom right corner, on it
+    [InlineData(0, 40, 1920, 1040, 0, 1520, 40)] // at the top: top right
+    [InlineData(60, 0, 1860, 1080, 0, 60, 780)] // on the left: bottom left
+    [InlineData(0, 0, 1860, 1080, 0, 1460, 780)] // on the right: bottom right
+    [InlineData(0, 0, 1920, 1040, 12, 1508, 728)] // Windows 11: apart from the taskbar and the edge
+    [InlineData(0, 0, 1920, 1080, 0, 1500, 780)] // a taskbar that hides itself: by the icon, kept on the screen
+    public void Card_SitsInTheTaskbarsCorner_LikeWindowsFlyouts(int left, int top, int width, int height, int gap, int x, int y)
+    {
+        var placed = HoverCard.Place(new Size(400, 300), icon: new Point(1700, 1060), new Rectangle(0, 0, 1920, 1080), new Rectangle(left, top, width, height), gap);
+
+        Assert.Equal(new Point(x, y), placed.Location);
+    }
+
     // The first and last rows with a pixel at least halfway from the tile's color to the given one.
     static (int Top, int Bottom) Rows(Bitmap bitmap, int fromX, int toX, Color ink, Color background)
     {

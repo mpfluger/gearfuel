@@ -50,6 +50,19 @@ sealed unsafe partial class TrayIcon : NativeWindow, IDisposable
         }
     }
 
+    /// <summary>Where the icon is on screen, in pixels; null if Windows can't say, e.g. while it's hidden in the overflow.</summary>
+    public Rectangle? Bounds
+    {
+        get
+        {
+            if (!_shown) return null;
+            var icon = new NotifyIconIdentifier { Size = sizeof(NotifyIconIdentifier), Window = Handle, Id = IconId };
+            if (Shell_NotifyIconGetRect(ref icon, out var rect) != 0) return null;
+            var bounds = Rectangle.FromLTRB(rect.Left, rect.Top, rect.Right, rect.Bottom);
+            return bounds.Width > 0 && bounds.Height > 0 ? bounds : null;
+        }
+    }
+
     public void Show()
     {
         if (_shown) return;
@@ -162,9 +175,27 @@ sealed unsafe partial class TrayIcon : NativeWindow, IDisposable
         public nint BalloonIcon;
     }
 
+    [StructLayout(LayoutKind.Sequential)]
+    struct NotifyIconIdentifier
+    {
+        public int Size;
+        public nint Window;
+        public uint Id;
+        public Guid Item;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    struct Rect
+    {
+        public int Left, Top, Right, Bottom;
+    }
+
     [LibraryImport("shell32.dll")]
     [return: MarshalAs(UnmanagedType.Bool)]
     private static partial bool Shell_NotifyIconW(uint message, ref NotifyIconData data);
+
+    [LibraryImport("shell32.dll")]
+    private static partial int Shell_NotifyIconGetRect(ref NotifyIconIdentifier identifier, out Rect iconLocation);
 
     [LibraryImport("user32.dll", StringMarshalling = StringMarshalling.Utf16)]
     private static partial int RegisterWindowMessageW(string name);

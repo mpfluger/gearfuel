@@ -24,10 +24,13 @@ sealed class TrayApp : ApplicationContext
     readonly System.Windows.Forms.Timer _followUpTimer = new() { Interval = 3000 };
     // Windows reports the pointer moving over a tray icon, but not leaving it, so the card checks for that itself.
     readonly System.Windows.Forms.Timer _hoverTimer = new() { Interval = 100 };
+    // The pointer must be gone this long before the card goes, so a wobble on the way to it doesn't close it.
+    static readonly TimeSpan LeaveAfter = TimeSpan.FromMilliseconds(300);
     IReadOnlyList<DeviceStatus> _devices = [];
     DateTimeOffset _lastRefresh;
     string? _listed;
-    Point _hoverPoint;
+    Rectangle _iconBounds;
+    long _pointerLeftAt;
     bool _refreshing, _refreshAgain, _menuOpen;
     long _menuClosedAt;
 
@@ -86,7 +89,7 @@ sealed class TrayApp : ApplicationContext
             _listed = listed;
             UpdateIcon();
             _trayIcon.Text = Summary(_devices);
-            if (_card.IsOpen) _card.ShowNear(_hoverPoint, _devices);
+            if (_card.IsOpen) _card.ShowNear(IconCenter, _devices);
             // Shown as notifications, which wait while Focus Assist is on, e.g. during a full-screen game.
             foreach (var reminder in _reminders.Update(_devices))
                 if (_settings.ChargeReminders) _trayIcon.ShowNotification(reminder.Title, reminder.Text);
@@ -239,22 +242,39 @@ sealed class TrayApp : ApplicationContext
         settings.Save(Settings.DefaultPath);
     }
 
+    // The card is placed by the icon, not the pointer, so it stays put while the pointer moves over the icon.
     void ShowCard()
     {
         if (_menuOpen) return;
-        _hoverPoint = Cursor.Position;
-        if (!_card.IsOpen && DateTimeOffset.Now - _lastRefresh > HoverRefreshAfter) _ = RefreshAsync();
-        _card.ShowNear(_hoverPoint, _devices);
+        _pointerLeftAt = 0;
+        if (_card.IsOpen) return;
+        _iconBounds = IconBounds();
+        if (DateTimeOffset.Now - _lastRefresh > HoverRefreshAfter) _ = RefreshAsync();
+        _card.ShowNear(IconCenter, _devices);
         _hoverTimer.Start();
+    }
+
+    Point IconCenter => new(_iconBounds.Left + _iconBounds.Width / 2, _iconBounds.Top + _iconBounds.Height / 2);
+
+    // Where Windows says the icon is; if it can't, an icon's size around the pointer, which is over it.
+    Rectangle IconBounds()
+    {
+        if (_trayIcon.Bounds is { } bounds) return bounds;
+        var size = SystemInformation.SmallIconSize;
+        var pointer = Cursor.Position;
+        return new Rectangle(pointer.X - size.Width, pointer.Y - size.Height, 2 * size.Width, 2 * size.Height);
     }
 
     void HideCardIfPointerLeft()
     {
-        // The icon's exact bounds aren't available, so "left" means moved further than an icon's width.
         var pointer = Cursor.Position;
-        var reach = SystemInformation.SmallIconSize.Width;
-        if (_card.Bounds.Contains(pointer) || Math.Abs(pointer.X - _hoverPoint.X) <= reach && Math.Abs(pointer.Y - _hoverPoint.Y) <= reach) return;
-        HideCard();
+        if (HoverCard.KeepsOpen(pointer, _iconBounds, _card.Bounds, Screen.FromPoint(pointer).WorkingArea))
+        {
+            _pointerLeftAt = 0;
+            return;
+        }
+        if (_pointerLeftAt == 0) _pointerLeftAt = Environment.TickCount64;
+        if (Environment.TickCount64 - _pointerLeftAt >= LeaveAfter.TotalMilliseconds) HideCard();
     }
 
     void HideCard()
