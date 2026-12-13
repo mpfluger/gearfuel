@@ -21,18 +21,21 @@ sealed record DeviceStatus(string Id, string Name, int Percent, bool Charging, T
     public bool Low => LowLevel || LowTime;
 
     /// <summary>At 20% or less, while not charging.</summary>
-    public bool LowLevel => !Charging && Percent <= LowPercent;
+    public bool LowLevel => !Charging && NoLevel is null && Percent <= LowPercent;
 
     /// <summary>Known to last less than a session of use. A floor doesn't count: the device may last much longer.</summary>
     public bool LowTime => !Charging && TimeLeft is { AtLeast: false } left && left.Duration < Session;
 
-    public Tone Tone => Charging ? Tone.Charging : Low ? Tone.Low : Unreachable ? Tone.Unreachable : Tone.Normal;
+    public Tone Tone => NoLevel is not null ? Tone.Unreachable : Charging ? Tone.Charging : Low ? Tone.Low : Unreachable ? Tone.Unreachable : Tone.Normal;
 
     /// <summary>The percentage is only roughly known: the device reports a few steps, or a voltage.</summary>
     public bool Approximate { get; init; }
 
     /// <summary>How long the hours of use left last at the device's usual use; null while charging or unknown.</summary>
     public TimeLeft? AtYourPace { get; init; }
+
+    /// <summary>Why the device, which is there, has no level yet; null once it has one. See <see cref="BatteryReading.NoLevel"/>.</summary>
+    public string? NoLevel { get; init; }
 
     /// <summary>Not heard from since Gearfuel started: listed from what it reported last time, until it wakes.</summary>
     public bool Remembered { get; init; }
@@ -79,9 +82,18 @@ sealed class DeviceTracker(Forecast forecast)
         foreach (var id in _devices.Keys.ToList())
             _devices[id] = _devices[id] with { Unanswered = _devices[id].Unanswered + elapsed };
 
-        var answered = readings.Select(r => r.Id).ToHashSet();
+        // A device that's there without a level is listed, unless it has a level under another connection, or had one
+        // here: then it keeps that, as when asleep.
+        readings = readings.Where(r => r.NoLevel is null
+            || !readings.Any(o => o.NoLevel is null && o.Name == r.Name) && _devices.GetValueOrDefault(r.Id).Reading is not { NoLevel: null }).ToList();
+        var answered = readings.Where(r => r.NoLevel is null).Select(r => r.Id).ToHashSet();
         foreach (var reading in readings)
         {
+            if (reading.NoLevel is not null)
+            {
+                _devices[reading.Id] = (reading, TimeSpan.Zero, Remembered: false);
+                continue;
+            }
             // A device that switches connection, e.g. plugged in to charge, can show up under a new id
             // while its old one goes quiet: the quiet one with the same name is the same device.
             if (!_devices.ContainsKey(reading.Id))
@@ -101,16 +113,17 @@ sealed class DeviceTracker(Forecast forecast)
             now - _awakeSince >= WakingUp && reading.Connection is { } connection && connections?.Contains(connection) == false;
 
         return _devices.Values
-            .Select(d => (d.Reading, d.Unanswered, d.Remembered, Left: forecast.Estimate(d.Reading.Id, d.Reading.Level, d.Reading.Charging)))
+            .Select(d => (d.Reading, d.Unanswered, d.Remembered, Left: d.Reading.NoLevel is null ? forecast.Estimate(d.Reading.Id, d.Reading.Level, d.Reading.Charging) : null))
             .Select(d => new DeviceStatus(d.Reading.Id, d.Reading.Name, d.Reading.Percent, d.Reading.Charging, d.Left, d.Unanswered)
             {
                 Approximate = d.Reading.Approximate,
                 Remembered = d.Remembered,
+                NoLevel = d.Reading.NoLevel,
                 AtYourPace = d.Left is { } left && !d.Reading.Charging ? forecast.AtYourPace(d.Reading.Id, left, now) : null,
             })
             // Devices that need charging, then the rest, then charging ones. Within each, the one that runs out soonest
             // first: by hours of use left where known, otherwise by level.
-            .OrderBy(d => d.Charging ? 2 : d.Low ? 0 : 1)
+            .OrderBy(d => d.NoLevel is not null ? 3 : d.Charging ? 2 : d.Low ? 0 : 1)
             .ThenBy(d => d.HoursLeft is null)
             .ThenBy(d => d.HoursLeft ?? d.Percent)
             .ToList();

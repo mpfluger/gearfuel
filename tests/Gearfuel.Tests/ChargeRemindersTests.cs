@@ -121,4 +121,12 @@ public class ChargeRemindersTests
     static DeviceStatus Pad(int percent, bool awake, bool charging = false, string id = "pad1") =>
         new(id, "DualShock 4", percent, charging, charging ? null : new TimeLeft(TimeSpan.FromHours(2)),
             awake ? TimeSpan.Zero : TimeSpan.FromMinutes(3));
+
+    [Fact]
+    public void ADeviceWithoutALevel_IsNeverRemindedAbout()
+    {
+        var reminders = new ChargeReminders();
+        Assert.Empty(reminders.Update([Pad(0, awake: false) with { NoLevel = "why" }]));
+        Assert.Empty(reminders.Update([]));
+    }
 }

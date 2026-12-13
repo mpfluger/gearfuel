@@ -424,9 +424,10 @@ sealed unsafe partial class Flyout : Form
         }
 
         var columns = Columns(devices.Any(d => d.AtYourPace is not null));
-        var widths = columns.Select(column => devices.Max(d => column(d) is { } cell ? Math.Max(measure(cell.Label, Kind.Label), measure(cell.Value, Kind.Value)) : 0)).ToArray();
+        var withLevel = devices.Where(d => d.NoLevel is null).ToList();
+        var widths = columns.Select(column => withLevel.Select(d => column(d) is { } cell ? Math.Max(measure(cell.Label, Kind.Label), measure(cell.Value, Kind.Value)) : 0).DefaultIfEmpty().Max()).ToArray();
         var gap = scale(ColumnGap100);
-        var name = Math.Min(devices.Max(d => measure(d.Name, Kind.Name) + (d.Unreachable ? measure(Asleep, Kind.Name) : 0)), scale(MaxText100));
+        var name = Math.Min(devices.Max(d => Math.Max(measure(d.Name, Kind.Name) + (d.Unreachable ? measure(Asleep, Kind.Name) : 0), d.NoLevel is { } why ? measure(why, Kind.Label) : 0)), scale(MaxText100));
         var text = Math.Max(scale(MinText100), Math.Max(name, widths.Sum() + gap * (widths.Length - 1)));
         var x = new int[widths.Length];
         for (var i = 1; i < x.Length; i++) x[i] = Math.Max(text * i / x.Length, x[i - 1] + widths[i - 1] + gap);
@@ -463,12 +464,19 @@ sealed unsafe partial class Flyout : Form
             color, Line | TextFormatFlags.EndEllipsis);
         if (device.Unreachable)
             TextRenderer.DrawText(g, Asleep, fonts.Name, new Point(x + nameWidth, nameY), Theme.SecondaryText, Line);
+        var label = Ink("Battery", fonts.Label);
+        var labelY = ring.Bottom - 1 - label.Bottom;
+
+        // A device without a level: why, where the labels go.
+        if (device.NoLevel is { } why)
+        {
+            TextRenderer.DrawText(g, why, fonts.Label, new Rectangle(x, labelY, layout.TextWidth, 2 * fonts.Label.Height), Theme.SecondaryText, Line | TextFormatFlags.EndEllipsis);
+            return;
+        }
 
         // Every tile's labels and values share the same lines, whatever their letters: the labels end where "Battery",
         // on every tile, does, and the values stand on a digit's baseline.
         var cells = Columns(layout.ColumnX.Length == 3).Select(column => column(device)).ToArray();
-        var label = Ink("Battery", fonts.Label);
-        var labelY = ring.Bottom - 1 - label.Bottom;
         var valueY = labelY + label.Top - scale(ValueGap100) - 1 - Ink("0", fonts.Value).Bottom;
         for (var i = 0; i < cells.Length; i++)
         {
@@ -489,6 +497,7 @@ sealed unsafe partial class Flyout : Form
     /// <summary>A device as screen readers read the card, in its words, e.g. "DualShock 4: 37%, 1h of use, 3 weeks until empty".</summary>
     internal static string DeviceLine(DeviceStatus device)
     {
+        if (device.NoLevel is { } why) return $"{device.Name}: {char.ToLowerInvariant(why[0])}{why[1..]}";
         var details = device switch
         {
             { Charging: true, Percent: >= 100 } => ", full",

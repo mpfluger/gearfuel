@@ -9,7 +9,7 @@ Battery levels of your wireless mice, keyboards, controllers and headsets in one
 
 ## Install
 
-Download **Gearfuel-win-Setup.exe** from the [latest release](https://github.com/mpfluger/gearfuel/releases/latest) and run it. It installs for your user only (no admin rights needed), sets Gearfuel to start with Windows, and installs the .NET runtime if it's missing. Gearfuel then keeps itself up to date.
+Download **Gearfuel-win-Setup.exe** from the [latest release](https://github.com/mpfluger/gearfuel/releases/latest) and run it. It installs for your user only (no admin rights needed), sets Gearfuel to start with Windows, and installs the .NET runtime if it's missing. A notification then says where Gearfuel is. Gearfuel then keeps itself up to date.
 
 The installer isn't code-signed yet, so Windows SmartScreen may warn about it: choose *More info → Run anyway*.
 
@@ -71,8 +71,8 @@ Time left comes from how fast each device's level drops while it answers. Idle m
 
 - Razer Synapse and Logitech G HUB talk to the same devices. Gearfuel tells its replies apart from theirs, but under heavy traffic a reading can be skipped until the next refresh.
 - Some devices report only a few levels (Xbox controllers, some Logitech and SteelSeries devices) or a voltage (some Logitech G mice). Their percentage is approximate and shows with a ~.
-- Over Bluetooth, a PlayStation controller reports its battery only once Steam, DS4Windows or a game has switched it to its full mode. Gearfuel doesn't switch it itself, as games that use DirectInput then lose the controller until it's turned off and on. Over USB, the battery always shows.
-- Controllers that another app opens exclusively (e.g. DS4Windows with *Hide DS4 Controller* on) can't be read.
+- Over Bluetooth, a PlayStation controller reports its battery only once Steam, DS4Windows or a game has switched it to its full mode. Gearfuel doesn't switch it itself, as games that use DirectInput then lose the controller until it's turned off and on. Until then, the card lists the controller and says so. Over USB, the battery always shows.
+- Controllers that another app opens exclusively can't be read; the card lists them and says so. Ones that another app hides (e.g. DS4Windows with *Hide DS4 Controller* on) don't show at all.
 - Windows doesn't tell whether a Bluetooth device is charging, so those never show as charging.
 
 ## License

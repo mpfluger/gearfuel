@@ -1,0 +1,130 @@
+using System.Drawing.Imaging;
+using System.Runtime.InteropServices;
+using Gearfuel;
+using Microsoft.Win32;
+
+namespace CardShot;
+
+/// <summary>
+/// Screenshots of the card and the menu as Windows shows them, in the dark and the light theme. GitHub's machines run
+/// them on Windows versions not at hand otherwise: Windows Server 2025 has Windows 11's look.
+/// </summary>
+static partial class Program
+{
+    const string Personalize = @"HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize";
+
+    [STAThread]
+    static void Main(string[] args)
+    {
+        var folder = Directory.CreateDirectory(args.Length > 0 ? args[0] : "shots").FullName;
+        // As Gearfuel starts, spelled out: both projects generate an ApplicationConfiguration of their own.
+        Application.SetHighDpiMode(HighDpiMode.PerMonitorV2);
+        Application.EnableVisualStyles();
+        Application.SetCompatibleTextRenderingDefault(false);
+        Console.WriteLine($"Windows {Environment.OSVersion.Version}, Windows 11's look: {Theme.Windows11}, transparency: {Theme.Transparency}");
+
+        // The theme is switched for the screenshots and put back after, should this run on someone's own PC.
+        var system = Registry.GetValue(Personalize, "SystemUsesLightTheme", null);
+        var apps = Registry.GetValue(Personalize, "AppsUseLightTheme", null);
+        try
+        {
+            foreach (var light in new[] { false, true })
+            {
+                Registry.SetValue(Personalize, "SystemUsesLightTheme", light ? 1 : 0, RegistryValueKind.DWord);
+                Registry.SetValue(Personalize, "AppsUseLightTheme", light ? 1 : 0, RegistryValueKind.DWord);
+                Shoot(folder, light ? "light" : "dark");
+            }
+        }
+        finally
+        {
+            if (system is int s) Registry.SetValue(Personalize, "SystemUsesLightTheme", s, RegistryValueKind.DWord);
+            if (apps is int a) Registry.SetValue(Personalize, "AppsUseLightTheme", a, RegistryValueKind.DWord);
+        }
+    }
+
+    static void Shoot(string folder, string theme)
+    {
+        var screen = Screen.PrimaryScreen!;
+        // Where the tray icon would be: in the taskbar's corner.
+        var icon = new Point(screen.WorkingArea.Right - 40, screen.WorkingArea.Bottom + (screen.Bounds.Bottom - screen.WorkingArea.Bottom) / 2);
+
+        using (var card = new Flyout())
+        {
+            // Windows lets a program take the focus, which the card needs to stay open, right after it was used.
+            PressAlt();
+            card.ShowNear(icon, Devices());
+            Wait(1500); // Windows' animation
+            Console.WriteLine($"{theme}: card open {card.IsOpen}, at {card.Bounds}");
+            Capture(Rectangle.Intersect(Rectangle.Inflate(card.Bounds, 32, 32), screen.Bounds), Path.Combine(folder, $"card-{theme}.png"));
+            Capture(screen.Bounds, Path.Combine(folder, $"screen-{theme}.png"));
+            card.Dismiss();
+        }
+
+        // The menu waits for a choice; a timer takes the screenshot while it's open, then closes it.
+        using var menu = new TrayMenu();
+        using var timer = new System.Windows.Forms.Timer { Interval = 1000 };
+        timer.Tick += (_, _) =>
+        {
+            timer.Stop();
+            var area = new Rectangle(icon.X - 360, icon.Y - 360, 400, 400);
+            Capture(Rectangle.Intersect(area, screen.Bounds), Path.Combine(folder, $"menu-{theme}.png"));
+            EndMenu();
+        };
+        timer.Start();
+        PressAlt();
+        menu.Show(icon,
+        [
+            new("Gearfuel 1.0.0", () => { }),
+            new("Copy diagnostics", () => { }),
+            TrayMenuItem.Separator,
+            new("Ring color", Submenu: [new("Default", () => { }, Checked: true), new("Blue", () => { })]),
+            new("Charge reminders", () => { }, Checked: true),
+            new("Start with Windows", () => { }, Checked: true),
+            TrayMenuItem.Separator,
+            new("Exit", () => { }, TrayMenu.ExitIcon),
+        ]);
+    }
+
+    // Every kind of box: low, normal, charging, asleep, and without a level.
+    static IReadOnlyList<DeviceStatus> Devices() =>
+    [
+        new("pad", "DualShock 4", 25, false, new TimeLeft(TimeSpan.FromMinutes(58)), TimeSpan.Zero) { AtYourPace = new(TimeSpan.FromDays(2)) },
+        new("mouse", "Razer DeathAdder V3 HyperSpeed", 34, false, new TimeLeft(TimeSpan.FromHours(42)), TimeSpan.Zero) { AtYourPace = new(TimeSpan.FromDays(9)) },
+        new("keys", "PRO X TKL", 48, false, new TimeLeft(TimeSpan.FromHours(65)), TimeSpan.FromHours(2)),
+        new("headset", "Arctis Nova 7", 60, true, new TimeLeft(TimeSpan.FromMinutes(40)), TimeSpan.Zero),
+        new("sense", "DualSense", 0, false, null, TimeSpan.Zero) { NoLevel = Gearfuel.Devices.PlayStationControllers.NotInFullMode },
+    ];
+
+    static void Capture(Rectangle area, string path)
+    {
+        using var image = new Bitmap(area.Width, area.Height);
+        using (var g = Graphics.FromImage(image))
+            g.CopyFromScreen(area.Location, Point.Empty, area.Size);
+        image.Save(path, ImageFormat.Png);
+    }
+
+    static void Wait(int milliseconds)
+    {
+        var until = Environment.TickCount64 + milliseconds;
+        while (Environment.TickCount64 < until)
+        {
+            Application.DoEvents();
+            Thread.Sleep(15);
+        }
+    }
+
+    static void PressAlt()
+    {
+        const byte alt = 0x12;
+        const uint keyUp = 0x2;
+        keybd_event(alt, 0, 0, 0);
+        keybd_event(alt, 0, keyUp, 0);
+    }
+
+    [LibraryImport("user32.dll")]
+    private static partial void keybd_event(byte key, byte scan, uint flags, nint extraInfo);
+
+    [LibraryImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static partial bool EndMenu();
+}

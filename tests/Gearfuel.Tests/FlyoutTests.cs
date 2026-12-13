@@ -200,4 +200,16 @@ public class FlyoutTests
             }
         return (top, bottom);
     }
+
+    [Fact]
+    public void ADeviceWithoutALevel_SaysWhy_AndFitsOnTheCard()
+    {
+        var pad = new DeviceStatus("pad", "DualShock 4", 0, false, null, TimeSpan.Zero) { NoLevel = "Battery shows once Steam or a game uses it" };
+
+        Assert.Equal("DualShock 4: battery shows once Steam or a game uses it", Flyout.DeviceLine(pad));
+        // Labels are smaller than names: about 6 px a letter at 100%.
+        static int Measure(string text, Flyout.Kind kind) => text.Length * (kind == Flyout.Kind.Label ? 6 : 9);
+        var alone = Flyout.Arrange([pad], scale: px => px, Measure);
+        Assert.True(alone.TextWidth >= Measure(pad.NoLevel, Flyout.Kind.Label));
+    }
 }

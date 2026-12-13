@@ -15,6 +15,7 @@
     <PackageReference Include="MinVer" Version="8.0.0" PrivateAssets="all" />
     <PackageReference Include="Velopack" Version="1.2.161" />
     <InternalsVisibleTo Include="Gearfuel.Tests" />
+    <InternalsVisibleTo Include="CardShot" />
   </ItemGroup>
 
 </Project>

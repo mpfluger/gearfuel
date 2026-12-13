@@ -10,7 +10,9 @@ static partial class Program
     static void Main()
     {
         // Handles the installer's hooks (which exit the process) and must run first.
+        var firstRun = false;
         VelopackApp.Build()
+            .OnFirstRun(_ => firstRun = true)
             .OnAfterInstallFastCallback(_ => StartWithWindows.Enabled = true)
             .OnAfterUpdateFastCallback(_ => StartWithWindows.RefreshAfterUpdate())
             .OnBeforeUninstallFastCallback(_ => StartWithWindows.Enabled = false)
@@ -37,7 +39,7 @@ static partial class Program
         // A menu action that fails, e.g. while another app holds the clipboard, shows up in Copy diagnostics
         // instead of as a crash dialog.
         Application.ThreadException += (_, e) => Diagnostics.Report($"Unexpected error: {e.Exception}");
-        using var app = new TrayApp(new BluetoothDevices(), new RazerDevices(), new LogitechDevices(), new PlayStationControllers(), new XboxControllers(), new Headsets());
+        using var app = new TrayApp(new BluetoothDevices(), new RazerDevices(), new LogitechDevices(), new PlayStationControllers(), new XboxControllers(), new Headsets()) { Welcome = firstRun };
         _ = Updater.KeepUpdatedAsync(restart: app.ExitThread);
         Application.Run(app);
         Diagnostics.Note("Exited");

@@ -18,19 +18,34 @@ sealed class PlayStationControllers : IBatterySource
 
     static readonly TimeSpan Timeout = TimeSpan.FromSeconds(1);
 
+    // Why a controller that's there shows no level, on the card under its name.
+    internal const string NotInFullMode = "Battery shows once Steam or a game uses it";
+    internal const string HeldByAnotherApp = "Another app has it to itself";
+    const int SharingViolation = 32;
+
     public async Task<IReadOnlyList<BatteryReading>> ReadAsync(IReadOnlyList<HidDevice> hidDevices) =>
         await EachDevice.ReadAsync(hidDevices.Where(d => d.VendorId == Sony && Models.ContainsKey(d.ProductId)), async device =>
         {
             var model = Models[device.ProductId];
-            return await ReadBatteryAsync(device, isDualSense: model.StartsWith("DualSense", StringComparison.Ordinal)) is (var percent, var charging, var step)
-                ? [new(device.Path, model, percent, charging) { Step = step, Connection = device.Path }]
-                : [];
+            var bluetooth = device.Path.Contains("{00001124-", StringComparison.OrdinalIgnoreCase);
+            BatteryReading Unread(string why) => new(device.Path, model, 0, Charging: false) { NoLevel = why, Connection = device.Path };
+            try
+            {
+                return await ReadBatteryAsync(device, bluetooth, isDualSense: model.StartsWith("DualSense", StringComparison.Ordinal)) is (var percent, var charging, var step)
+                    ? [new(device.Path, model, percent, charging) { Step = step, Connection = device.Path }]
+                    // Over Bluetooth, a controller that's on but in its basic mode; over USB, the battery always shows.
+                    : bluetooth ? [Unread(NotInFullMode)] : [];
+            }
+            catch (System.ComponentModel.Win32Exception e) when (e.NativeErrorCode == SharingViolation)
+            {
+                // E.g. DS4Windows in its exclusive mode: the controller is there, but can't be opened.
+                return [Unread(HeldByAnotherApp)];
+            }
         });
 
-    static async Task<(int Percent, bool Charging, double Step)?> ReadBatteryAsync(HidDevice device, bool isDualSense)
+    // Paths of Bluetooth HID devices contain the HID service UUID.
+    static async Task<(int Percent, bool Charging, double Step)?> ReadBatteryAsync(HidDevice device, bool bluetooth, bool isDualSense)
     {
-        // Paths of Bluetooth HID devices contain the HID service UUID.
-        var bluetooth = device.Path.Contains("{00001124-", StringComparison.OrdinalIgnoreCase);
         await using var stream = device.OpenStream();
 
         // Over Bluetooth, controllers report their battery only in their full mode, which Steam, DS4Windows and some

@@ -27,6 +27,13 @@ sealed class TrayApp : ApplicationContext
     // A device that just arrived may not answer yet; a second look a little later catches it.
     readonly System.Windows.Forms.Timer _followUpTimer = new() { Interval = 3000 };
     IReadOnlyList<DeviceStatus> _devices = [];
+
+    /// <summary>
+    /// Just installed: a notification says where Gearfuel is, as Windows puts new icons out of sight in the overflow.
+    /// Set before the first readings are in, when the icon appears.
+    /// </summary>
+    public bool Welcome { get; set; }
+
     DateTimeOffset _lastRefresh;
     string? _listed;
     Rectangle _iconBounds;
@@ -106,6 +113,11 @@ sealed class TrayApp : ApplicationContext
         {
             _refreshing = false;
             _trayIcon.Show();
+            if (Welcome)
+            {
+                Welcome = false;
+                _trayIcon.ShowNotification("Gearfuel is running", "Click its icon in the notification area, or this notification, for your devices' batteries. Windows may hide new icons behind the ^ arrow: drag it onto the taskbar to keep it in sight.");
+            }
         }
         if (_refreshAgain)
         {

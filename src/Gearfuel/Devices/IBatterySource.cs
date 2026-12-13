@@ -18,6 +18,12 @@ record BatteryReading(string Id, string Name, int Percent, bool Charging)
     /// </summary>
     public string? Connection { get; init; }
 
+    /// <summary>
+    /// Why a device that's there reports no level yet, e.g. a controller another app holds; null once it does. Its
+    /// percentage is then 0 and means nothing.
+    /// </summary>
+    public string? NoLevel { get; init; }
+
     /// <summary>The id an earlier version knew the device by, whose history it takes over.</summary>
     public string? FormerId { get; init; }
 }

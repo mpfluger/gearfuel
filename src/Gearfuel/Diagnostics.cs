@@ -77,7 +77,7 @@ static class Diagnostics
 
         report.AppendLine().AppendLine("Devices:");
         foreach (var d in devices)
-            report.AppendLine($"  {d.Name}: {d.Percent}%{(d.Charging ? ", charging" : "")}, last answered {d.SinceSeen.TotalMinutes:0} min ago");
+            report.AppendLine(d.NoLevel is { } why ? $"  {d.Name}: no level ({why})" : $"  {d.Name}: {d.Percent}%{(d.Charging ? ", charging" : "")}, last answered {d.SinceSeen.TotalMinutes:0} min ago");
 
         // One line per collection type; Windows lists most devices several times over.
         report.AppendLine().AppendLine("HID collections (vendor:product usage-page:usage input/output/feature report length name):");

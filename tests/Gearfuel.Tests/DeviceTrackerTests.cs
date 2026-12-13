@@ -211,4 +211,33 @@ public class DeviceTrackerTests
     static (int, bool) Single(IReadOnlyList<DeviceStatus> devices) => (devices.Single().Percent, devices.Single().Unreachable);
 
     static BatteryReading Reading(string name, int percent, bool charging = false) => new(name, name, percent, charging);
+
+    [Fact]
+    public void ADeviceWithoutALevel_IsListedLast_WithWhy_AndNeverLow()
+    {
+        var devices = _tracker.Update([Reading("mouse", 88), NoLevel("pad"), Reading("keys", 60, charging: true)], Start);
+
+        Assert.Equal(["mouse", "keys", "pad"], devices.Select(d => d.Name));
+        var pad = devices[^1];
+        Assert.Equal(("why", false, Tone.Unreachable, null), (pad.NoLevel, pad.Low, pad.Tone, pad.TimeLeft));
+    }
+
+    [Fact]
+    public void ADeviceThatHadALevel_KeepsIt_WhenItStopsReportingOne()
+    {
+        _tracker.Update([Reading("pad", 40)], Start);
+        var pad = _tracker.Update([NoLevel("pad")], Start.AddMinutes(1)).Single();
+
+        Assert.Equal((40, (string?)null, TimeSpan.FromMinutes(1)), (pad.Percent, pad.NoLevel, pad.SinceSeen));
+    }
+
+    [Fact]
+    public void ADeviceWithoutALevel_IsLeftOut_WhileItHasOneOverAnotherConnection()
+    {
+        var devices = _tracker.Update([NoLevel("pad") with { Id = "pad over Bluetooth" }, Reading("pad", 40) with { Id = "pad over USB" }], Start);
+
+        Assert.Equal("pad over USB", devices.Single().Id);
+    }
+
+    static BatteryReading NoLevel(string name) => new(name, name, 0, Charging: false) { NoLevel = "why" };
 }

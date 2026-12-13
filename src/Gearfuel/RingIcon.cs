@@ -15,6 +15,8 @@ static class RingIcon
 
     public static Icon Render(IReadOnlyList<DeviceStatus> devices)
     {
+        // A device without a level has nothing for a ring to show.
+        devices = devices.Where(d => d.NoLevel is null).ToList();
         var size = SystemInformation.SmallIconSize;
         using var bitmap = new Bitmap(size.Width, size.Height);
         using (var graphics = Graphics.FromImage(bitmap))
