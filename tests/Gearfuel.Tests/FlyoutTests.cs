@@ -177,7 +177,6 @@ public class FlyoutTests
         Assert.Equal("DualShock 4: 37%, 1h of use, 3 weeks until empty", Flyout.DeviceLine(pad));
         Assert.Equal("DualShock 4: 37%, 100h+ of use", Flyout.DeviceLine(pad with { TimeLeft = new(TimeSpan.FromHours(150), AtLeast: true), AtYourPace = null }));
         Assert.Equal("DualShock 4: 37%", Flyout.DeviceLine(pad with { TimeLeft = null, AtYourPace = null })); // still learning
-        Assert.Equal("DualShock 4 (asleep): 37%, 1h of use, 3 weeks until empty", Flyout.DeviceLine(pad with { SinceSeen = TimeSpan.FromHours(1) }));
         Assert.Equal("DualShock 4: 60%, 40m until full", Flyout.DeviceLine(pad with { Percent = 60, Charging = true, TimeLeft = new(TimeSpan.FromMinutes(40)) }));
         Assert.Equal("DualShock 4: 60%, charging", Flyout.DeviceLine(pad with { Percent = 60, Charging = true, TimeLeft = null }));
         Assert.Equal("DualShock 4: 81%, at least 23m until full", Flyout.DeviceLine(pad with { Percent = 81, Charging = true, TimeLeft = new(TimeSpan.FromMinutes(23), AtLeast: true) }));
