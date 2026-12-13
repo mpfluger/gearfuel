@@ -87,7 +87,7 @@ public class FlyoutTests
 
         var ringRight = Scale(14) + Scale(52);
         var ring = Rows(bitmap, 0, ringRight, Theme.For(Tone.Normal), style.Background);
-        var text = Rows(bitmap, ringRight + Scale(14) / 2, tile.Width, Theme.SecondaryText, style.Background);
+        var text = Rows(bitmap, ringRight + Scale(14) / 2, tile.Width, Theme.LabelText, style.Background);
 
         Assert.Equal(ring, text);
     }
@@ -113,6 +113,24 @@ public class FlyoutTests
             Assert.Equal(Theme.Card.ToArgb(), between.ToArgb());
             Assert.Equal(Theme.Tile.ToArgb(), inside.ToArgb());
         }
+    }
+
+    [Fact]
+    public void SeeThroughBox_KeepsHowMuchShowsThrough_AndSolidTextStaysSolid()
+    {
+        var overlay = Color.FromArgb(0x30, 0xFF, 0xFF, 0xFF);
+        using var overBlack = new Bitmap(2, 1, System.Drawing.Imaging.PixelFormat.Format24bppRgb);
+        using var overWhite = new Bitmap(2, 1, System.Drawing.Imaging.PixelFormat.Format24bppRgb);
+        overBlack.SetPixel(0, 0, Theme.Over(overlay, Color.Black)); // the box
+        overWhite.SetPixel(0, 0, Theme.Over(overlay, Color.White));
+        overBlack.SetPixel(1, 0, Color.FromArgb(200, 200, 200)); // its text
+        overWhite.SetPixel(1, 0, Color.FromArgb(200, 200, 200));
+        using var canvas = new Bitmap(3, 1);
+
+        Flyout.Combine(canvas, new Point(1, 0), overBlack, overWhite);
+
+        Assert.Equal(Color.FromArgb(0x30, 0xFF, 0xFF, 0xFF).ToArgb(), canvas.GetPixel(1, 0).ToArgb());
+        Assert.Equal(Color.FromArgb(255, 200, 200, 200).ToArgb(), canvas.GetPixel(2, 0).ToArgb());
     }
 
     [Fact]
@@ -175,6 +193,8 @@ public class FlyoutTests
         Assert.Equal("DualShock 4: 37%", Flyout.DeviceLine(pad with { TimeLeft = null, AtYourPace = null })); // still learning
         Assert.Equal("DualShock 4: 60%, 40m until full", Flyout.DeviceLine(pad with { Percent = 60, Charging = true, TimeLeft = new(TimeSpan.FromMinutes(40)) }));
         Assert.Equal("DualShock 4: 60%, charging", Flyout.DeviceLine(pad with { Percent = 60, Charging = true, TimeLeft = null }));
+        Assert.Equal("DualShock 4: 81%, at least 23m until full", Flyout.DeviceLine(pad with { Percent = 81, Charging = true, TimeLeft = new(TimeSpan.FromMinutes(23), AtLeast: true) }));
+        Assert.Equal(("Until full", "23m+"), Flyout.UseColumn(pad with { Percent = 81, Charging = true, TimeLeft = new(TimeSpan.FromMinutes(23), AtLeast: true) }));
         Assert.Equal("DualShock 4: 100%, full", Flyout.DeviceLine(pad with { Percent = 100, Charging = true }));
     }
 

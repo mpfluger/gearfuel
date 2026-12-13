@@ -28,7 +28,6 @@ sealed class TrayApp : ApplicationContext
     Rectangle _iconBounds;
     long _cardToggledAt;
     bool _refreshing, _refreshAgain, _menuOpen;
-    long _menuClosedAt;
 
     public TrayApp(params IBatterySource[] sources)
     {
@@ -151,9 +150,9 @@ sealed class TrayApp : ApplicationContext
 
     void ShowMenu()
     {
-        // Clicking the icon while the menu is open closes the menu, and Windows then passes that same click
-        // on to the icon; it must not reopen the menu. Enter can also arrive twice while the menu opens.
-        if (_menuOpen || Environment.TickCount64 - _menuClosedAt < 300) return;
+        // Right-clicking the icon while the menu is open closes the menu, and Windows then passes that same click on
+        // to the icon, which opens it again where the pointer is, as other icons' menus do.
+        if (_menuOpen) return;
 
         HideCard();
         _menuOpen = true;
@@ -173,7 +172,6 @@ sealed class TrayApp : ApplicationContext
             }, TrayMenu.ExitIcon),
         ]);
         _menuOpen = false;
-        _menuClosedAt = Environment.TickCount64;
 
         static string Name(RingColor color) => color switch
         {

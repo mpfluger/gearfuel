@@ -27,10 +27,9 @@ sealed unsafe partial class Flyout : Form
 
     const TextFormatFlags Line = TextFormatFlags.SingleLine | TextFormatFlags.NoPrefix | TextFormatFlags.NoPadding;
 
-    // How the card comes and goes, while Windows' animations are on. Windows 10's flyouts rise from behind the taskbar
-    // and sink back; Windows 11's fade in while rising a little. Updates while it's open change it in place.
-    static readonly TimeSpan RiseTime = TimeSpan.FromMilliseconds(200), SinkTime = TimeSpan.FromMilliseconds(150);
-    static readonly TimeSpan FadeInTime = TimeSpan.FromMilliseconds(150), FadeOutTime = TimeSpan.FromMilliseconds(100);
+    // How the card comes in, while Windows' animations are on: Windows 10's flyouts rise from behind the taskbar,
+    // Windows 11's fade in while rising a little. Both go at once, and updates while open change them in place.
+    static readonly TimeSpan RiseTime = TimeSpan.FromMilliseconds(200), FadeInTime = TimeSpan.FromMilliseconds(150);
     const int Slide100 = 8;
 
     // On Windows 10 the card is see-through, like Action Center: a layered window, each of whose pixels says how much
@@ -43,12 +42,8 @@ sealed unsafe partial class Flyout : Form
     Size _canvasSize;
     readonly System.Windows.Forms.Timer _frames = new() { Interval = 15 };
     readonly Stopwatch _motion = new();
-    TimeSpan _lastFrame;
     Rectangle _target, _area;
     Size _slide;
-    // How far in the card is, from 0, hidden, to 1, in place; and which way it's going: 1 in, -1 out, 0 at rest.
-    double _shown;
-    int _direction;
 
     /// <summary>The card's size and where each column starts beside the ring, in pixels for the card's monitor.</summary>
     internal sealed record Tiles(Size Size, int TileWidth, int TileHeight, int TextWidth, int[] ColumnX);
@@ -70,8 +65,11 @@ sealed unsafe partial class Flyout : Form
         public static readonly Style Windows10 = new(Rounded: false, Corner100: 0, TextSize100: 15, "Segoe UI", SemiboldNames: false, Gap100: 0);
         public static Style Current => Theme.Windows11 ? Windows11 : Windows10;
 
+        /// <summary>A box's color where it isn't <see cref="Theme.Tile"/>: over black or white, to tell how much shows through.</summary>
+        public Color? Box { get; init; }
+
         /// <summary>What's behind a device's ring and text: its box.</summary>
-        public Color Background => Theme.Tile;
+        public Color Background => Box ?? Theme.Tile;
     }
 
     internal sealed class Fonts(Func<int, int> scale, Style style) : IDisposable
@@ -102,8 +100,8 @@ sealed unsafe partial class Flyout : Form
         _frames.Tick += (_, _) => Step();
     }
 
-    /// <summary>Open, or coming in; not while going.</summary>
-    public bool IsOpen => Visible && _direction >= 0;
+    /// <summary>Open, or coming in.</summary>
+    public bool IsOpen => Visible;
 
     /// <summary>When it was last closed, in <see cref="Environment.TickCount64"/>'s milliseconds.</summary>
     public long DismissedAt { get; private set; }
@@ -177,35 +175,28 @@ sealed unsafe partial class Flyout : Form
         _area = screen.WorkingArea;
         _target = Place(_layout.Size, icon, screen.Bounds, _area, Scale(style.Gap100));
 
-        if (IsOpen)
+        if (Visible)
         {
             if (!_frames.Enabled) DrawAt(1);
             Invalidate();
             return;
         }
-        if (!Visible)
-        {
-            // Windows 10's flyouts rise their whole height, from behind the taskbar; Windows 11's a little.
-            var distance = !_layered ? Scale(Slide100) : SlideFrom(screen.Bounds, _area, 1).Width != 0 ? _target.Width : _target.Height;
-            _slide = SlideFrom(screen.Bounds, _area, distance);
-            _shown = 0;
-            DrawAt(0);
-            Show();
-            // Drawn before the clock starts, which takes a moment the first time: the card measures its text.
-            if (!_layered) Update();
-        }
+        // Windows 10's flyouts rise their whole height, from behind the taskbar; Windows 11's a little.
+        var distance = !_layered ? Scale(Slide100) : SlideFrom(screen.Bounds, _area, 1).Width != 0 ? _target.Width : _target.Height;
+        _slide = SlideFrom(screen.Bounds, _area, distance);
+        DrawAt(0);
+        Show();
+        // Drawn before the clock starts, which takes a moment the first time: the card measures its text.
+        if (!_layered) Update();
         Activate();
-        _direction = 1;
         if (Animates)
         {
-            _lastFrame = TimeSpan.Zero;
             _motion.Restart();
             _frames.Start();
         }
         else
         {
-            _shown = 1;
-            Settle();
+            DrawAt(1);
         }
         // Windows shows a hidden window where it last was in the stack of windows, which can be behind windows
         // activated since, topmost or not; so it's put on top each time.
@@ -214,27 +205,25 @@ sealed unsafe partial class Flyout : Form
         SetWindowPos(Handle, top, 0, 0, 0, 0, noSize | noMove | noActivate);
     }
 
-    /// <summary>Closes the card: it sinks behind the taskbar, or fades out, then hides.</summary>
+    /// <summary>Closes the card at once, as Windows closes its flyouts.</summary>
     public void Dismiss()
     {
-        if (!IsOpen) return;
+        if (!Visible) return;
         DismissedAt = Environment.TickCount64;
-        _direction = -1;
-        if (Animates)
-        {
-            _lastFrame = _motion.Elapsed;
-            if (!_frames.Enabled)
-            {
-                _lastFrame = TimeSpan.Zero;
-                _motion.Restart();
-                _frames.Start();
-            }
-        }
-        else
-        {
-            _shown = 0;
-            Settle();
-        }
+        _frames.Stop();
+        Hide();
+        // At rest the card is an ordinary window again, not a see-through one, which Windows 11 rounds and draws a
+        // border around.
+        if (!_layered) Opacity = 1;
+    }
+
+    // Alt+F4 closes the card as Esc does, rather than destroying it for good.
+    protected override void OnFormClosing(FormClosingEventArgs e)
+    {
+        base.OnFormClosing(e);
+        if (e.CloseReason != CloseReason.UserClosing) return;
+        e.Cancel = true;
+        Dismiss();
     }
 
     // A click elsewhere takes the focus away, which closes the card, as with Windows' flyouts.
@@ -253,34 +242,9 @@ sealed unsafe partial class Flyout : Form
 
     void Step()
     {
-        var now = _motion.Elapsed;
-        var elapsed = now - _lastFrame;
-        _lastFrame = now;
-        var time = _direction > 0 ? (_layered ? RiseTime : FadeInTime) : _layered ? SinkTime : FadeOutTime;
-        _shown = Math.Clamp(_shown + _direction * (elapsed / time), 0, 1);
-        if (_shown is > 0 and < 1)
-        {
-            DrawAt(_shown);
-            return;
-        }
-        Settle();
-    }
-
-    // Done coming or going: in place, or hidden.
-    void Settle()
-    {
-        _frames.Stop();
-        if (_shown >= 1)
-        {
-            DrawAt(1);
-            _direction = 0;
-            return;
-        }
-        Hide();
-        _direction = 0;
-        // At rest the card is an ordinary window again, not a see-through one, which Windows 11 rounds and draws a
-        // border around.
-        if (!_layered) Opacity = 1;
+        var shown = Math.Min(1, _motion.Elapsed / (_layered ? RiseTime : FadeInTime));
+        DrawAt(shown);
+        if (shown >= 1) _frames.Stop();
     }
 
     // The card a given way in: short of its place toward the taskbar, the part over the taskbar cut off, so it comes
@@ -304,7 +268,7 @@ sealed unsafe partial class Flyout : Form
 
     /// <summary>
     /// How far in the card looks, and how far short of its place it is, a given way in: quickly at first, then settling,
-    /// like Windows' own flyouts; going, the same way back.
+    /// like Windows' own flyouts.
     /// </summary>
     /// <param name="shown">From 0, hidden, to 1, in place.</param>
     internal static (double Opacity, Size Offset) Entrance(double shown, Size slide)
@@ -334,34 +298,81 @@ sealed unsafe partial class Flyout : Form
     }
 
     // Windows 10's card is drawn once into an image whose pixels say how much shows through, then shown from it: the
-    // background lets Windows' blur through, and the boxes are solid. Each box is drawn on its own solid image first,
-    // so its text is smoothed against the box, as on any window.
+    // background lets Windows' blur through, and the boxes lighten it, as Action Center's do.
     void Render(Fonts fonts, Style style)
     {
         using var canvas = new Bitmap(_layout.Size.Width, _layout.Size.Height, PixelFormat.Format32bppArgb);
         var seeThrough = Theme.Transparency;
         using (var g = Graphics.FromImage(canvas))
-            Compose(g, fonts, style, seeThrough);
+            // Nearly clear rather than clear: Windows sends clicks on clear pixels to the window below.
+            g.Clear(seeThrough ? Color.FromArgb(1, 0, 0, 0) : Theme.Card);
+        var i = 0;
+        foreach (var tile in Boxes(_layout, _devices.Count, Scale))
+        {
+            var device = i < _devices.Count ? _devices[i++] : null;
+            if (!seeThrough)
+            {
+                using var box = DrawBox(device, tile.Size, Theme.Tile, fonts, style, System.Drawing.Text.TextRenderingHint.ClearTypeGridFit);
+                using var g = Graphics.FromImage(canvas);
+                g.DrawImageUnscaled(box, tile.Location);
+                continue;
+            }
+            // A box that shows through can't be drawn as such with smoothed text; drawn over black and over white
+            // instead, how much the two differ says how much of each pixel shows through.
+            using var overBlack = DrawBox(device, tile.Size, Theme.Over(Theme.TileOverlay, Color.Black), fonts, style, System.Drawing.Text.TextRenderingHint.AntiAliasGridFit);
+            using var overWhite = DrawBox(device, tile.Size, Theme.Over(Theme.TileOverlay, Color.White), fonts, style, System.Drawing.Text.TextRenderingHint.AntiAliasGridFit);
+            Combine(canvas, tile.Location, overBlack, overWhite);
+        }
         if (_canvas != 0) DeleteObject(_canvas);
+        // Windows wants each pixel's color already multiplied by how solid it is; this does that.
         _canvas = canvas.GetHbitmap(Color.FromArgb(0));
         _canvasSize = canvas.Size;
         Backdrop(seeThrough);
     }
 
-    void Compose(Graphics g, Fonts fonts, Style style, bool seeThrough)
+    // A device's box drawn on a solid image of the given color.
+    Bitmap DrawBox(DeviceStatus? device, Size size, Color color, Fonts fonts, Style style, System.Drawing.Text.TextRenderingHint text)
     {
-        // Nearly clear rather than clear: Windows sends clicks on clear pixels to the window below.
-        g.Clear(seeThrough ? Color.FromArgb(1, 0, 0, 0) : Theme.Card);
-        foreach (var (tile, device) in Boxes(_layout, _devices.Count, Scale).Select((tile, i) => (tile, i < _devices.Count ? _devices[i] : null)))
+        var box = new Bitmap(size.Width, size.Height, PixelFormat.Format24bppRgb);
+        using var g = Graphics.FromImage(box);
+        g.TextRenderingHint = text;
+        g.Clear(color);
+        DrawBox(g, device, new Rectangle(Point.Empty, size), _layout, fonts, Scale, style with { Box = color });
+        return box;
+    }
+
+    /// <summary>
+    /// Puts into the canvas, at a given place, an image that shows through: drawn over black, each pixel is its color
+    /// times how solid it is; over white, it's lighter by how much shows through.
+    /// </summary>
+    internal static void Combine(Bitmap canvas, Point at, Bitmap overBlack, Bitmap overWhite)
+    {
+        var size = overBlack.Size;
+        var black = overBlack.LockBits(new(Point.Empty, size), ImageLockMode.ReadOnly, PixelFormat.Format24bppRgb);
+        var white = overWhite.LockBits(new(Point.Empty, size), ImageLockMode.ReadOnly, PixelFormat.Format24bppRgb);
+        var target = canvas.LockBits(new(at, size), ImageLockMode.WriteOnly, PixelFormat.Format32bppArgb);
+        try
         {
-            using var box = new Bitmap(tile.Width, tile.Height, PixelFormat.Format24bppRgb);
-            using (var b = Graphics.FromImage(box))
+            for (var y = 0; y < size.Height; y++)
             {
-                b.TextRenderingHint = System.Drawing.Text.TextRenderingHint.ClearTypeGridFit;
-                b.Clear(style.Background);
-                DrawBox(b, device, new Rectangle(Point.Empty, tile.Size), _layout, fonts, Scale, style);
+                var k = (byte*)black.Scan0 + y * black.Stride;
+                var w = (byte*)white.Scan0 + y * white.Stride;
+                var t = (byte*)target.Scan0 + y * target.Stride;
+                for (var x = 0; x < size.Width; x++, k += 3, w += 3, t += 4)
+                {
+                    var shows = (w[0] - k[0] + w[1] - k[1] + w[2] - k[2]) / 3;
+                    // Never quite clear, so clicks there still reach the card.
+                    var alpha = Math.Clamp(255 - shows, 1, 255);
+                    for (var c = 0; c < 3; c++) t[c] = (byte)Math.Min(255, k[c] * 255 / alpha);
+                    t[3] = (byte)alpha;
+                }
             }
-            g.DrawImageUnscaled(box, tile.Location);
+        }
+        finally
+        {
+            overBlack.UnlockBits(black);
+            overWhite.UnlockBits(white);
+            canvas.UnlockBits(target);
         }
     }
 
@@ -374,7 +385,7 @@ sealed unsafe partial class Flyout : Form
         {
             State = !seeThrough ? none : Environment.OSVersion.Version.Build >= 17134 ? acrylic : blur,
             // Alpha, blue, green, red: Action Center's tint, mostly covering what's behind.
-            Color = 0xCCu << 24 | (uint)tint.B << 16 | (uint)tint.G << 8 | tint.R,
+            Color = 0xDFu << 24 | (uint)tint.B << 16 | (uint)tint.G << 8 | tint.R,
         };
         unsafe
         {
@@ -447,7 +458,7 @@ sealed unsafe partial class Flyout : Form
         }
         Fill(g, box, scale, style);
         var padding = scale(TilePadding100);
-        TextRenderer.DrawText(g, NoDevices, fonts.Label, new Point(box.X + padding, box.Y + padding), Theme.SecondaryText, Line);
+        TextRenderer.DrawText(g, NoDevices, fonts.Label, new Point(box.X + padding, box.Y + padding), Theme.LabelText, Line);
     }
 
     // A box: on Windows 11 a card with rounded corners and an edge, on Windows 10 square, like a notification.
@@ -515,7 +526,7 @@ sealed unsafe partial class Flyout : Form
         g.SmoothingMode = smoothing;
 
         var x = ring.Right + scale(RingGap100);
-        var color = device.Unreachable ? Theme.SecondaryText : Theme.Text;
+        var color = device.Unreachable ? Theme.LabelText : Theme.Text;
         // A long name is cut short before "Asleep" is.
         var nameY = ring.Top - Ink(device.Name, fonts.Name).Top;
         var asleep = device.Unreachable ? fonts.Measure(Asleep, Kind.Name) : 0;
@@ -523,7 +534,7 @@ sealed unsafe partial class Flyout : Form
         TextRenderer.DrawText(g, device.Name, fonts.Name, new Rectangle(x, nameY, nameWidth, 2 * fonts.Name.Height),
             color, Line | TextFormatFlags.EndEllipsis);
         if (device.Unreachable)
-            TextRenderer.DrawText(g, Asleep, fonts.Name, new Point(x + nameWidth, nameY), Theme.SecondaryText, Line);
+            TextRenderer.DrawText(g, Asleep, fonts.Name, new Point(x + nameWidth, nameY), Theme.LabelText, Line);
 
         // Every tile's labels and values share the same lines, whatever their letters: the labels end where "Battery",
         // on every tile, does, and the values stand on a digit's baseline.
@@ -543,7 +554,7 @@ sealed unsafe partial class Flyout : Form
                 _ => color,
             };
             TextRenderer.DrawText(g, cell.Value, fonts.Value, new Point(x + layout.ColumnX[i], valueY), valueColor, Line);
-            TextRenderer.DrawText(g, cell.Label, fonts.Label, new Point(x + layout.ColumnX[i], labelY), Theme.SecondaryText, Line);
+            TextRenderer.DrawText(g, cell.Label, fonts.Label, new Point(x + layout.ColumnX[i], labelY), Theme.LabelText, Line);
         }
     }
 
@@ -553,6 +564,7 @@ sealed unsafe partial class Flyout : Form
         var details = device switch
         {
             { Charging: true, Percent: >= 100 } => ", full",
+            { Charging: true, TimeLeft: { AtLeast: true } left } => $", at least {TimeText.Short(left.Duration)} until full",
             { Charging: true, TimeLeft: { } left } => $", {TimeText.Short(left.Duration)} until full",
             { Charging: true } => ", charging",
             { TimeLeft: not null } => $", {UseColumn(device)?.Value} of use{(PaceColumn(device) is { } pace ? $", {pace.Value} until empty" : "")}",
@@ -570,6 +582,7 @@ sealed unsafe partial class Flyout : Form
     internal static (string Label, string Value)? UseColumn(DeviceStatus device) => device switch
     {
         { Charging: true, Percent: >= 100 } => ("Charging", "Full"),
+        { Charging: true, TimeLeft: { AtLeast: true } left } => ("Until full", $"{TimeText.Short(left.Duration)}+"),
         { Charging: true, TimeLeft: { } left } => ("Until full", TimeText.Short(left.Duration)),
         { Charging: true } => ("Until full", "Learning…"),
         { TimeLeft: null } => ("Remaining", "Learning…"), // until the forecast has enough history

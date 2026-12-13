@@ -46,6 +46,12 @@ static class Theme
 
     public static Color Text => IsLight ? Color.FromArgb(0x1A, 0x1A, 0x1A) : Color.White;
     public static Color SecondaryText => IsLight ? Color.FromArgb(0x5F, 0x5F, 0x5F) : Color.FromArgb(0xA6, 0xA6, 0xA6);
+
+    /// <summary>
+    /// Labels on the card's boxes. Windows 10's dark boxes are lighter than the menu, so their labels are too, to stay
+    /// as easy to read.
+    /// </summary>
+    public static Color LabelText => !Windows11 && !IsLight ? Color.FromArgb(0xC8, 0xC8, 0xC8) : SecondaryText;
     // Menu and card colors follow the Windows 10 taskbar menu.
     public static Color Background => IsLight ? Color.FromArgb(0xF2, 0xF2, 0xF2) : Color.FromArgb(0x2A, 0x2A, 0x2A);
     /// <summary>Windows 11 rounds its popups and puts their content on cards; Windows 10 on square boxes.</summary>
@@ -63,14 +69,26 @@ static class Theme
         (false, false) => Color.FromArgb(0x1F, 0x1F, 0x1F),
     };
 
-    /// <summary>A device's box: a card on Windows 11, a notification's box in Action Center on Windows 10.</summary>
+    /// <summary>A device's box: a card on Windows 11; on Windows 10, a box like Action Center's, lighter than what's behind.</summary>
     public static Color Tile => (Windows11, IsLight) switch
     {
         (true, true) => Color.FromArgb(0xFD, 0xFD, 0xFD),
         (true, false) => Color.FromArgb(0x38, 0x38, 0x38),
-        (false, true) => Color.FromArgb(0xF2, 0xF2, 0xF2),
-        (false, false) => Color.FromArgb(0x2D, 0x2D, 0x2D),
+        _ => Over(TileOverlay, Card),
     };
+
+    /// <summary>
+    /// On Windows 10, how a box lightens what's behind it, as Action Center's do: white, a fifth of the way in the dark
+    /// theme, measured from Action Center's own.
+    /// </summary>
+    public static Color TileOverlay => IsLight ? Color.FromArgb(0xA6, 0xFF, 0xFF, 0xFF) : Color.FromArgb(0x30, 0xFF, 0xFF, 0xFF);
+
+    /// <summary>A see-through color over a solid one.</summary>
+    public static Color Over(Color top, Color below)
+    {
+        int Mix(int a, int b) => b + (a - b) * top.A / 255;
+        return Color.FromArgb(Mix(top.R, below.R), Mix(top.G, below.G), Mix(top.B, below.B));
+    }
 
     /// <summary>Windows' "Transparency effects" setting; on, if it can't be read.</summary>
     public static bool Transparency => Registry.GetValue(@"HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize", "EnableTransparency", 1) is not 0;
@@ -79,7 +97,6 @@ static class Theme
     public static Color TileEdge => IsLight ? Color.FromArgb(0xE5, 0xE5, 0xE5) : Color.FromArgb(0x24, 0x24, 0x24);
     public static Color Hover => IsLight ? Color.FromArgb(0xDA, 0xDA, 0xDA) : Color.FromArgb(0x41, 0x41, 0x41);
     public static Color Separator => IsLight ? Color.FromArgb(0xC4, 0xC4, 0xC4) : Color.FromArgb(0x4F, 0x4F, 0x4F);
-    public static Color Border => IsLight ? Color.FromArgb(0xCF, 0xCF, 0xCF) : Color.FromArgb(0x48, 0x48, 0x48);
 
     /// <summary>Windows' icon font: Segoe Fluent Icons on Windows 11, Segoe MDL2 Assets on Windows 10.</summary>
     public static readonly string IconFont = IsInstalled("Segoe Fluent Icons") ? "Segoe Fluent Icons" : "Segoe MDL2 Assets";

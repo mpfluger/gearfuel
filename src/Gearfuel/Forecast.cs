@@ -3,7 +3,7 @@ using System.Text.Json;
 namespace Gearfuel;
 
 /// <param name="Duration">Hours of use until empty, or the time until full while charging.</param>
-/// <param name="AtLeast">A floor: the device has barely drained yet, so it lasts at least this long.</param>
+/// <param name="AtLeast">A floor: the device has barely drained, or charged, yet, so it takes at least this long.</param>
 readonly record struct TimeLeft(TimeSpan Duration, bool AtLeast = false);
 
 /// <summary>
@@ -146,10 +146,14 @@ sealed class Forecast(string? path)
         var change = percent - device.Percent;
         if (elapsed <= MaxGap && charging == device.Charging)
         {
+            // Time on the cable once full charges nothing, and would make the next charge look slower.
             if (charging)
             {
-                device.Charged += change;
-                device.ChargeHours += elapsed.TotalHours;
+                if (device.Percent < 100)
+                {
+                    device.Charged += change;
+                    device.ChargeHours += elapsed.TotalHours;
+                }
             }
             // A small rise is a wobble, and cancels the drop before it.
             else if (change <= Math.Max(Jitter, step))
@@ -177,9 +181,13 @@ sealed class Forecast(string? path)
 
         if (charging)
         {
-            return Reached(device.Charged, device.MinChange) && Reached(device.ChargeHours, MinCharging.TotalHours)
+            if (!Reached(device.ChargeHours, MinCharging.TotalHours)) return null;
+            // Too little gained yet for a pace, as near full, where charging slows down, or on a device that reports
+            // in big steps. But it gained less than another step on top of what shows, so filling up takes at least this
+            // long.
+            return Reached(device.Charged, device.MinChange)
                 ? new(TimeSpan.FromHours((100 - percent) * device.ChargeHours / device.Charged))
-                : null;
+                : new(TimeSpan.FromHours((100 - percent) * device.ChargeHours / (Math.Max(device.Charged, 0) + device.Step)), AtLeast: true);
         }
         if (!Reached(device.UseHours, MinUse.TotalHours)) return null;
         if (!Reached(device.Drained, device.MinChange))

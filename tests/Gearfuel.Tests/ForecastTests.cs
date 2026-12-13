@@ -184,6 +184,29 @@ public class ForecastTests
     }
 
     [Fact]
+    public void Charging_ShowsAFloor_BeforeTheLevelRises()
+    {
+        // A DualShock 4 on the cable reports elevenths, and near full gains one in a quarter of an hour or more.
+        for (var minute = 0; minute <= 9; minute++) _forecast.Observe("pad", 81, charging: true, Start.AddMinutes(minute), step: 100 / 11.0);
+        Assert.Null(_forecast.Estimate("pad", 81, charging: true));
+
+        for (var minute = 10; minute <= 11; minute++) _forecast.Observe("pad", 81, charging: true, Start.AddMinutes(minute), step: 100 / 11.0);
+        var floor = _forecast.Estimate("pad", 81, charging: true);
+
+        AssertAbout(TimeSpan.FromMinutes(19 * 11 / (100 / 11.0)), floor); // under a step in 11 minutes: 23 minutes at least
+        Assert.True(floor!.Value.AtLeast);
+    }
+
+    [Fact]
+    public void Charging_TimeOnTheCableOnceFull_DoesntCount()
+    {
+        var full = Use(_forecast, "mouse", Start, TimeSpan.FromMinutes(20), 90, 100, charging: true); // half a point a minute
+        Use(_forecast, "mouse", full.AddMinutes(1), TimeSpan.FromHours(2), 100, 100, charging: true);
+
+        AssertAbout(TimeSpan.FromMinutes(100), _forecast.Estimate("mouse", 50, charging: true));
+    }
+
+    [Fact]
     public void SleepingDevice_CountsNeitherTheTimeAsleepNorWhatItLost()
     {
         Use(_forecast, "keys", Start, TimeSpan.FromHours(1), 100, 94);
