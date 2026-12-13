@@ -11,7 +11,7 @@ public class TrayMenuTests
     public void Items_AreNamedForScreenReaders()
     {
         using var trayMenu = new TrayMenu();
-        var menu = trayMenu.Build([new("DualShock 4: 37%, 1h of use", Enabled: false), TrayMenuItem.Separator, new("Exit", () => { })]);
+        var menu = trayMenu.Build([new("Gearfuel 1.0.0", () => { }), TrayMenuItem.Separator, new("Exit", () => { })]);
         using var window = new Form();
         // Screen readers' view of a menu is read here through a menu bar holding it, as an open popup isn't at hand.
         var bar = CreateMenu();
@@ -23,7 +23,7 @@ public class TrayMenuTests
             Marshal.ThrowExceptionForHR(AccessibleObjectFromWindow(window.Handle, ObjIdMenu, ref iid, out var menuBar));
             var items = (IAccessible)((IAccessible)((IAccessible)menuBar).get_accChild(1)).get_accChild(1);
 
-            Assert.Equal(["DualShock 4: 37%, 1h of use", null, "Exit"], Enumerable.Range(1, items.accChildCount).Select(i => items.get_accName(i)).ToArray());
+            Assert.Equal(["Gearfuel 1.0.0", null, "Exit"], Enumerable.Range(1, items.accChildCount).Select(i => items.get_accName(i)).ToArray());
         }
         finally
         {

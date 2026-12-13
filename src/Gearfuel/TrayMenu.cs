@@ -4,8 +4,7 @@ using System.Runtime.InteropServices;
 namespace Gearfuel;
 
 /// <param name="Click">Runs after the menu has closed.</param>
-/// <param name="Enabled">False for a line that only informs, such as a device's level.</param>
-sealed record TrayMenuItem(string Text, Action? Click = null, char? Icon = null, bool Checked = false, IReadOnlyList<TrayMenuItem>? Submenu = null, bool Enabled = true)
+sealed record TrayMenuItem(string Text, Action? Click = null, char? Icon = null, bool Checked = false, IReadOnlyList<TrayMenuItem>? Submenu = null)
 {
     public static readonly TrayMenuItem Separator = new("");
 
@@ -69,7 +68,7 @@ sealed unsafe partial class TrayMenu : NativeWindow, IDisposable
             var item = items[position];
             var index = _entries.Count;
             _entries.Add((item, items, position));
-            var flags = (item.IsSeparator ? MfSeparator : 0) | (item.Checked ? MfChecked : 0) | (item.Enabled ? 0 : MfGrayed) | (item.Submenu is null ? 0 : MfPopup);
+            var flags = (item.IsSeparator ? MfSeparator : 0) | (item.Checked ? MfChecked : 0) | (item.Submenu is null ? 0 : MfPopup);
             var id = item.Submenu is { } submenu ? Build(submenu) : index + 1;
             if (DrawsItems) AppendMenuW(menu, flags | MfOwnerDraw, id, Describe(item, index));
             else AppendMenuTextW(menu, flags, id, item.IsSeparator ? null : item.Text);
@@ -177,7 +176,7 @@ sealed unsafe partial class TrayMenu : NativeWindow, IDisposable
             return;
         }
 
-        var text = !item.Enabled ? Theme.DisabledText : selected ? Theme.HoverText : Theme.Text;
+        var text = selected ? Theme.HoverText : Theme.Text;
         if ((item.Checked ? CheckIcon : item.Icon) is { } glyph) DrawGlyph(g, glyph, 14, new RectangleF(row.Left, row.Top, S(IconColumn), row.Height), text);
         // Ends where the separators do.
         if (item.Submenu is not null) DrawGlyph(g, SubmenuIcon, 12, new RectangleF(row.Right - S(8 + 7), row.Top, S(7), row.Height), text);
@@ -217,7 +216,7 @@ sealed unsafe partial class TrayMenu : NativeWindow, IDisposable
 
     const int WmMeasureItem = 0x2C, WmDrawItem = 0x2B, WmNull = 0x0;
     const uint MsaaMenuSignature = 0xAA0DF00D;
-    const uint MfGrayed = 0x1, MfChecked = 0x8, MfPopup = 0x10, MfSeparator = 0x800, MfOwnerDraw = 0x100;
+    const uint MfChecked = 0x8, MfPopup = 0x10, MfSeparator = 0x800, MfOwnerDraw = 0x100;
     const uint TpmRightButton = 0x2, TpmBottomAlign = 0x20, TpmReturnCmd = 0x100;
     const uint MimBackground = 0x2, OdsSelected = 0x1;
     const int SmCxMenuCheck = 71;

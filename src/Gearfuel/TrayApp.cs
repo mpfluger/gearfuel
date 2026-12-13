@@ -9,6 +9,8 @@ sealed class TrayApp : ApplicationContext
 {
     static readonly TimeSpan PollInterval = TimeSpan.FromMinutes(1);
     static readonly TimeSpan OpenRefreshAfter = TimeSpan.FromSeconds(5);
+    /// <summary>Set by Gearfuel started again while it's running, to open the card.</summary>
+    public const string OpenCardEvent = "Gearfuel.OpenCard";
 
     readonly IBatterySource[] _sources;
     readonly Forecast _forecast = new(Forecast.DefaultPath);
@@ -18,6 +20,8 @@ sealed class TrayApp : ApplicationContext
     readonly DeviceWatcher _deviceWatcher = new();
     readonly TrayMenu _menu = new();
     readonly ChargeReminders _reminders = new();
+    readonly EventWaitHandle _openCard = new(false, EventResetMode.AutoReset, OpenCardEvent);
+    readonly RegisteredWaitHandle _openCardWait;
     Settings _settings = Settings.Load(Settings.DefaultPath);
     readonly System.Windows.Forms.Timer _pollTimer = new() { Interval = (int)PollInterval.TotalMilliseconds };
     // A device that just arrived may not answer yet; a second look a little later catches it.
@@ -55,6 +59,10 @@ sealed class TrayApp : ApplicationContext
         SystemEvents.SessionEnding += OnSessionEnding;
         SystemEvents.UserPreferenceChanged += OnAppearanceChanged;
         SystemEvents.DisplaySettingsChanged += OnAppearanceChanged;
+
+        // Signaled on a thread of its own; the card opens on this one.
+        var ui = SynchronizationContext.Current ?? new WindowsFormsSynchronizationContext();
+        _openCardWait = ThreadPool.RegisterWaitForSingleObject(_openCard, (_, _) => ui.Post(_ => OpenCard(), null), null, Timeout.Infinite, executeOnlyOnce: false);
 
         _pollTimer.Tick += (_, _) => _ = RefreshAsync();
         _pollTimer.Start();
@@ -145,8 +153,12 @@ sealed class TrayApp : ApplicationContext
         if (e.Reason == SessionSwitchReason.SessionUnlock) _ = RefreshAsync();
     }
 
-    // Theme, accent color or display scaling changed: redraw with the new colors and icon size.
-    void OnAppearanceChanged(object? sender, EventArgs e) => UpdateIcon();
+    // Theme, accent color or display scaling changed: redraw with the new colors and sizes.
+    void OnAppearanceChanged(object? sender, EventArgs e)
+    {
+        UpdateIcon();
+        if (_card.IsOpen) _card.ShowNear(IconCenter, _devices);
+    }
 
     void ShowMenu()
     {
@@ -221,20 +233,31 @@ sealed class TrayApp : ApplicationContext
             _card.Dismiss();
             return;
         }
-        _iconBounds = IconBounds();
+        _iconBounds = IconBounds(clicked: true);
+        if (DateTimeOffset.Now - _lastRefresh > OpenRefreshAfter) _ = RefreshAsync();
+        _card.ShowNear(IconCenter, _devices);
+    }
+
+    // Started again while running: opens the card, or leaves it open.
+    void OpenCard()
+    {
+        if (_menuOpen || _card.IsOpen) return;
+        _cardToggledAt = Environment.TickCount64;
+        _iconBounds = IconBounds(clicked: false);
         if (DateTimeOffset.Now - _lastRefresh > OpenRefreshAfter) _ = RefreshAsync();
         _card.ShowNear(IconCenter, _devices);
     }
 
     Point IconCenter => new(_iconBounds.Left + _iconBounds.Width / 2, _iconBounds.Top + _iconBounds.Height / 2);
 
-    // Where Windows says the icon is; if it can't, an icon's size around the pointer, which clicked it.
-    Rectangle IconBounds()
+    // Where Windows says the icon is. If it can't: when clicked, an icon's size around the pointer, which clicked it;
+    // otherwise the corner of the main screen, whose taskbar holds the notification area.
+    Rectangle IconBounds(bool clicked)
     {
         if (_trayIcon.Bounds is { } bounds) return bounds;
         var size = SystemInformation.SmallIconSize;
-        var pointer = Cursor.Position;
-        return new Rectangle(pointer.X - size.Width, pointer.Y - size.Height, 2 * size.Width, 2 * size.Height);
+        var at = clicked ? Cursor.Position : Screen.PrimaryScreen is { } primary ? new Point(primary.WorkingArea.Right - size.Width, primary.WorkingArea.Bottom - size.Height) : Cursor.Position;
+        return new Rectangle(at.X - size.Width, at.Y - size.Height, 2 * size.Width, 2 * size.Height);
     }
 
     void HideCard() => _card.Dismiss();
@@ -249,6 +272,8 @@ sealed class TrayApp : ApplicationContext
             _forecast.Save();
             SystemEvents.UserPreferenceChanged -= OnAppearanceChanged;
             SystemEvents.DisplaySettingsChanged -= OnAppearanceChanged;
+            _openCardWait.Unregister(null);
+            _openCard.Dispose();
             _deviceWatcher.Dispose();
             _menu.Dispose();
             _pollTimer.Dispose();

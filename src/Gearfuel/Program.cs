@@ -1,9 +1,10 @@
+using System.Runtime.InteropServices;
 using Gearfuel.Devices;
 using Velopack;
 
 namespace Gearfuel;
 
-static class Program
+static partial class Program
 {
     [STAThread]
     static void Main()
@@ -16,7 +17,16 @@ static class Program
             .Run();
 
         using var mutex = new Mutex(initiallyOwned: true, "Gearfuel.SingleInstance", out var isFirstInstance);
-        if (!isFirstInstance) return;
+        if (!isFirstInstance)
+        {
+            // Started again, e.g. from the Start menu: the running Gearfuel opens its card, which shows it's there even
+            // while its icon is hidden in the overflow. It may take the focus, which only this process has now.
+            if (!EventWaitHandle.TryOpenExisting(TrayApp.OpenCardEvent, out var openCard)) return;
+            const int anyProcess = -1;
+            AllowSetForegroundWindow(anyProcess);
+            using (openCard) openCard.Set();
+            return;
+        }
 
         // A start without an exit after it means something ended the process from outside.
         Diagnostics.LogTo(Diagnostics.DefaultPath);
@@ -32,4 +42,8 @@ static class Program
         Application.Run(app);
         Diagnostics.Note("Exited");
     }
+
+    [LibraryImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static partial bool AllowSetForegroundWindow(int processId);
 }

@@ -52,8 +52,6 @@ static class Theme
 
     public static Color Text => HighContrast ? SystemColors.WindowText : IsLight ? Color.FromArgb(0x1A, 0x1A, 0x1A) : Color.White;
     public static Color SecondaryText => HighContrast ? SystemColors.WindowText : IsLight ? Color.FromArgb(0x5F, 0x5F, 0x5F) : Color.FromArgb(0xA6, 0xA6, 0xA6);
-    /// <summary>A menu item that can't be chosen.</summary>
-    public static Color DisabledText => HighContrast ? SystemColors.GrayText : SecondaryText;
     // The menu's colors, from the Windows 10 taskbar's own menu.
     public static Color Background => HighContrast ? SystemColors.Menu : IsLight ? Color.FromArgb(0xF2, 0xF2, 0xF2) : Color.FromArgb(0x2A, 0x2A, 0x2A);
     public static Color Hover => HighContrast ? SystemColors.Highlight : IsLight ? Color.FromArgb(0xDA, 0xDA, 0xDA) : Color.FromArgb(0x41, 0x41, 0x41);
