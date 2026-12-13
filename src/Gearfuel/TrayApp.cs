@@ -38,7 +38,7 @@ sealed class TrayApp : ApplicationContext
     string? _listed;
     Rectangle _iconBounds;
     long _cardToggledAt;
-    bool _refreshing, _refreshAgain, _menuOpen;
+    bool _refreshing, _refreshAgain, _menuOpen, _waitingForPause;
 
     public TrayApp(params IBatterySource[] sources)
     {
@@ -73,7 +73,21 @@ sealed class TrayApp : ApplicationContext
         var ui = SynchronizationContext.Current ?? new WindowsFormsSynchronizationContext();
         _openCardWait = ThreadPool.RegisterWaitForSingleObject(_openCard, (_, _) => ui.Post(_ => OpenCard(), null), null, Timeout.Infinite, executeOnlyOnce: false);
 
-        _pollTimer.Tick += (_, _) => _ = RefreshAsync();
+        // Only the minute's refresh waits; one asked for, like opening the card, runs right away.
+        _pollTimer.Tick += async (_, _) =>
+        {
+            if (_waitingForPause) return;
+            _waitingForPause = true;
+            try
+            {
+                await InputPause.WaitAsync();
+            }
+            finally
+            {
+                _waitingForPause = false;
+            }
+            _ = RefreshAsync();
+        };
         _pollTimer.Start();
         _ = RefreshAsync();
     }
