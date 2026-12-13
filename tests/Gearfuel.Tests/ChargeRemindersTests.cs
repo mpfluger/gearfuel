@@ -118,6 +118,65 @@ public class ChargeRemindersTests
         Assert.Single(_reminders.Update([Pad(15, awake: false), Pad(12, awake: false, id: "pad2")]));
     }
 
+    static readonly DateTimeOffset Evening = new(2026, 12, 13, 19, 0, 0, TimeSpan.Zero);
+
+    [Fact]
+    public void LowDevice_IsRemindedOfAgain_AsItWakesAfterABreak()
+    {
+        Assert.Empty(_reminders.Update([Pad(15, awake: true)], Evening));
+        Assert.Single(_reminders.Update([Pad(15, awake: false)], Evening.AddMinutes(5))); // paused after the game
+
+        var reminder = Assert.Single(_reminders.Update([Pad(15, awake: true)], Evening.AddHours(20))); // the next day
+        Assert.Equal("Charge your DualShock 4", reminder.Title);
+        Assert.Empty(_reminders.Update([Pad(15, awake: false)], Evening.AddHours(21))); // already reminded this session
+    }
+
+    [Fact]
+    public void LowDevice_WakingFromADoze_IsNotRemindedOfAgain()
+    {
+        Assert.Empty(_reminders.Update([Pad(15, awake: true)], Evening));
+        Assert.Single(_reminders.Update([Pad(15, awake: false)], Evening.AddMinutes(5)));
+
+        Assert.Empty(_reminders.Update([Pad(15, awake: true)], Evening.AddMinutes(15)));
+    }
+
+    [Fact]
+    public void LowController_SwitchedOn_IsRemindedOf()
+    {
+        Assert.Empty(_reminders.Update([], Evening));
+
+        Assert.Single(_reminders.Update([Pad(15, awake: true)], Evening.AddMinutes(1)));
+    }
+
+    [Fact]
+    public void LowDevice_AnsweringAsGearfuelStarts_IsNotRemindedOf_UntilItPauses() =>
+        Assert.Empty(_reminders.Update([Pad(15, awake: true)], Evening));
+
+    [Fact]
+    public void LowDevice_ListedFromTheLastRun_IsRemindedOf_AsItWakesAfterTheNight()
+    {
+        Assert.Empty(_reminders.Update([Pad(15, awake: false) with { Remembered = true, SinceSeen = TimeSpan.FromHours(10) }], Evening));
+
+        Assert.Single(_reminders.Update([Pad(15, awake: true)], Evening.AddMinutes(1)));
+    }
+
+    [Fact]
+    public void LowDevice_ListedFromTheLastRun_IsNotRemindedOf_AfterARestart()
+    {
+        // Seen a minute before an update restarted Gearfuel; listed as asleep since then, as all devices from the last run are.
+        Assert.Empty(_reminders.Update([Pad(15, awake: false) with { Remembered = true, SinceSeen = TimeSpan.FromMinutes(16) }], Evening));
+
+        Assert.Empty(_reminders.Update([Pad(15, awake: true)], Evening.AddMinutes(1)));
+    }
+
+    [Fact]
+    public void DeviceWithPlenty_IsNotRemindedOf_AsItWakes()
+    {
+        Assert.Empty(_reminders.Update([Pad(80, awake: true) with { TimeLeft = new(TimeSpan.FromHours(30)) }], Evening));
+
+        Assert.Empty(_reminders.Update([Pad(80, awake: true) with { TimeLeft = new(TimeSpan.FromHours(30)) }], Evening.AddHours(20)));
+    }
+
     static DeviceStatus Pad(int percent, bool awake, bool charging = false, string id = "pad1") =>
         new(id, "DualShock 4", percent, charging, charging ? null : new TimeLeft(TimeSpan.FromHours(2)),
             awake ? TimeSpan.Zero : TimeSpan.FromMinutes(3));

@@ -101,7 +101,7 @@ sealed class TrayApp : ApplicationContext
             UpdateIcon();
             if (_card.IsOpen) _card.ShowNear(IconCenter, _devices);
             // Shown as notifications, which wait while Focus Assist is on, e.g. during a full-screen game.
-            foreach (var reminder in _reminders.Update(_devices))
+            foreach (var reminder in _reminders.Update(_devices, _lastRefresh))
                 if (_settings.ChargeReminders) _trayIcon.ShowNotification(reminder.Title, reminder.Text);
         }
         catch (Exception e)
