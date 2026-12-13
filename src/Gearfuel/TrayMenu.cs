@@ -177,18 +177,19 @@ sealed unsafe partial class TrayMenu : NativeWindow, IDisposable
             return;
         }
 
-        if ((item.Checked ? CheckIcon : item.Icon) is { } glyph) DrawGlyph(g, glyph, 14, new RectangleF(row.Left, row.Top, S(IconColumn), row.Height));
+        var text = !item.Enabled ? Theme.DisabledText : selected ? Theme.HoverText : Theme.Text;
+        if ((item.Checked ? CheckIcon : item.Icon) is { } glyph) DrawGlyph(g, glyph, 14, new RectangleF(row.Left, row.Top, S(IconColumn), row.Height), text);
         // Ends where the separators do.
-        if (item.Submenu is not null) DrawGlyph(g, SubmenuIcon, 12, new RectangleF(row.Right - S(8 + 7), row.Top, S(7), row.Height));
+        if (item.Submenu is not null) DrawGlyph(g, SubmenuIcon, 12, new RectangleF(row.Right - S(8 + 7), row.Top, S(7), row.Height), text);
 
         using var font = CreateFont();
         var textBounds = Rectangle.FromLTRB(row.Left + S(TextIndent), row.Top, row.Right - S(RightPadding), row.Bottom);
-        TextRenderer.DrawText(g, item.Text, font, textBounds, item.Enabled ? Theme.Text : Theme.SecondaryText, selected ? Theme.Hover : Theme.Background,
+        TextRenderer.DrawText(g, item.Text, font, textBounds, text, selected ? Theme.Hover : Theme.Background,
             TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine | TextFormatFlags.NoPrefix | TextFormatFlags.EndEllipsis);
     }
 
     // Centered by the glyph's own outline: icon font glyphs don't sit in the middle of their text box.
-    void DrawGlyph(Graphics g, char glyph, float size, RectangleF cell)
+    void DrawGlyph(Graphics g, char glyph, float size, RectangleF cell, Color color)
     {
         using var family = new FontFamily(Theme.IconFont);
         using var path = new GraphicsPath();
@@ -198,7 +199,7 @@ sealed unsafe partial class TrayMenu : NativeWindow, IDisposable
         center.Translate(cell.X + cell.Width / 2 - outline.X - outline.Width / 2, cell.Y + cell.Height / 2 - outline.Y - outline.Height / 2);
         path.Transform(center);
         g.SmoothingMode = SmoothingMode.AntiAlias;
-        using var brush = new SolidBrush(Theme.Text);
+        using var brush = new SolidBrush(color);
         g.FillPath(brush, path);
     }
 

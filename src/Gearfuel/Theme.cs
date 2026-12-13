@@ -44,12 +44,22 @@ static class Theme
     internal static bool StandsApart(Color color) =>
         color.GetSaturation() >= 0.25f && color.GetHue() is >= 40 and < 330 and not (>= 70 and <= 175);
 
-    public static Color Text => IsLight ? Color.FromArgb(0x1A, 0x1A, 0x1A) : Color.White;
-    public static Color SecondaryText => IsLight ? Color.FromArgb(0x5F, 0x5F, 0x5F) : Color.FromArgb(0xA6, 0xA6, 0xA6);
+    /// <summary>
+    /// Windows' high contrast mode: the card and menu take every color from its theme, nothing is see-through, and boxes
+    /// are outlined, as Windows asks of apps.
+    /// </summary>
+    public static bool HighContrast => SystemInformation.HighContrast;
+
+    public static Color Text => HighContrast ? SystemColors.WindowText : IsLight ? Color.FromArgb(0x1A, 0x1A, 0x1A) : Color.White;
+    public static Color SecondaryText => HighContrast ? SystemColors.WindowText : IsLight ? Color.FromArgb(0x5F, 0x5F, 0x5F) : Color.FromArgb(0xA6, 0xA6, 0xA6);
+    /// <summary>A menu item that can't be chosen.</summary>
+    public static Color DisabledText => HighContrast ? SystemColors.GrayText : SecondaryText;
     // The menu's colors, from the Windows 10 taskbar's own menu.
-    public static Color Background => IsLight ? Color.FromArgb(0xF2, 0xF2, 0xF2) : Color.FromArgb(0x2A, 0x2A, 0x2A);
-    public static Color Hover => IsLight ? Color.FromArgb(0xDA, 0xDA, 0xDA) : Color.FromArgb(0x41, 0x41, 0x41);
-    public static Color Separator => IsLight ? Color.FromArgb(0xC4, 0xC4, 0xC4) : Color.FromArgb(0x4F, 0x4F, 0x4F);
+    public static Color Background => HighContrast ? SystemColors.Menu : IsLight ? Color.FromArgb(0xF2, 0xF2, 0xF2) : Color.FromArgb(0x2A, 0x2A, 0x2A);
+    public static Color Hover => HighContrast ? SystemColors.Highlight : IsLight ? Color.FromArgb(0xDA, 0xDA, 0xDA) : Color.FromArgb(0x41, 0x41, 0x41);
+    /// <summary>Text on a menu item under the pointer.</summary>
+    public static Color HoverText => HighContrast ? SystemColors.HighlightText : Text;
+    public static Color Separator => HighContrast ? SystemColors.GrayText : IsLight ? Color.FromArgb(0xC4, 0xC4, 0xC4) : Color.FromArgb(0x4F, 0x4F, 0x4F);
 
     /// <summary>Windows 11 rounds its popups and puts their content on cards; Windows 10 on square boxes.</summary>
     public static readonly bool Windows11 = Environment.OSVersion.Version.Build >= 22000;
@@ -60,6 +70,7 @@ static class Theme
     /// </summary>
     public static Color Card => (Windows11, IsLight) switch
     {
+        _ when HighContrast => SystemColors.Window,
         (true, true) => Color.FromArgb(0xF9, 0xF9, 0xF9),
         (true, false) => Color.FromArgb(0x2C, 0x2C, 0x2C),
         (false, true) => Color.FromArgb(0xDA, 0xDA, 0xDA),
@@ -72,6 +83,7 @@ static class Theme
     /// </summary>
     public static Color TileOverlay => (Windows11, IsLight) switch
     {
+        _ when HighContrast => SystemColors.Window,
         (true, true) => Color.FromArgb(0xB3, 0xFF, 0xFF, 0xFF),
         (true, false) => Color.FromArgb(0x0D, 0xFF, 0xFF, 0xFF),
         (false, true) => Color.FromArgb(0xCC, 0xF2, 0xF2, 0xF2),
@@ -82,7 +94,7 @@ static class Theme
     public static Color Tile => Over(TileOverlay, Card);
 
     /// <summary>The edge of a card on Windows 11, in Windows' own card colors; Windows 10's boxes have none.</summary>
-    public static Color TileEdge => IsLight ? Color.FromArgb(0x0F, 0, 0, 0) : Color.FromArgb(0x19, 0, 0, 0);
+    public static Color TileEdge => HighContrast ? SystemColors.WindowText : IsLight ? Color.FromArgb(0x0F, 0, 0, 0) : Color.FromArgb(0x19, 0, 0, 0);
 
     /// <summary>A see-through color over a solid one.</summary>
     public static Color Over(Color top, Color below)
@@ -91,8 +103,8 @@ static class Theme
         return Color.FromArgb(Mix(top.R, below.R), Mix(top.G, below.G), Mix(top.B, below.B));
     }
 
-    /// <summary>Windows' "Transparency effects" setting; on, if it can't be read.</summary>
-    public static bool Transparency => Registry.GetValue(@"HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize", "EnableTransparency", 1) is not 0;
+    /// <summary>Windows' "Transparency effects" setting; on, if it can't be read. Off in high contrast.</summary>
+    public static bool Transparency => !HighContrast && Registry.GetValue(@"HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize", "EnableTransparency", 1) is not 0;
 
     /// <summary>Windows' icon font: Segoe Fluent Icons on Windows 11, Segoe MDL2 Assets on Windows 10.</summary>
     public static readonly string IconFont = IsInstalled("Segoe Fluent Icons") ? "Segoe Fluent Icons" : "Segoe MDL2 Assets";

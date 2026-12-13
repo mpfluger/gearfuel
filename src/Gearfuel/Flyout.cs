@@ -227,7 +227,7 @@ sealed unsafe partial class Flyout : Form
         using var canvas = new Bitmap(_layout.Size.Width, _layout.Size.Height, PixelFormat.Format32bppArgb);
         // Windows 11's own background turns solid by itself while transparency effects are off; Windows 10's blur is
         // turned off then, and the card drawn solid.
-        var seeThrough = SystemBackdrop || Theme.Transparency;
+        var seeThrough = !Theme.HighContrast && (SystemBackdrop || Theme.Transparency);
         using (var g = Graphics.FromImage(canvas))
             g.Clear(seeThrough ? Color.Transparent : Theme.Card);
         var i = 0;
@@ -309,7 +309,8 @@ sealed unsafe partial class Flyout : Form
         DwmSetWindowAttribute(Handle, immersiveDarkMode, ref dark, sizeof(int));
         if (SystemBackdrop)
         {
-            var type = transientWindow;
+            const int noBackdrop = 1;
+            var type = seeThrough ? transientWindow : noBackdrop;
             DwmSetWindowAttribute(Handle, systemBackdropType, ref type, sizeof(int));
             return;
         }
@@ -387,6 +388,9 @@ sealed unsafe partial class Flyout : Form
         if (!style.Rounded)
         {
             g.FillRectangle(fill, box);
+            // High contrast asks for every box's edge to show.
+            using var outline = new Pen(Theme.TileEdge);
+            if (Theme.HighContrast) g.DrawRectangle(outline, box.X, box.Y, box.Width - 1, box.Height - 1);
             return;
         }
         var smoothing = g.SmoothingMode;
@@ -489,7 +493,7 @@ sealed unsafe partial class Flyout : Form
             { TimeLeft: not null } => $", {UseColumn(device)?.Value} of use{(PaceColumn(device) is { } pace ? $", {pace.Value} until empty" : "")}",
             _ => "",
         };
-        return $"{device.Name}: {device.Level}{details}";
+        return $"{device.Name}{(device.Unreachable ? " (asleep)" : "")}: {device.Level}{details}";
     }
 
     static Func<DeviceStatus, (string Label, string Value)?>[] Columns(bool anyPace) =>
