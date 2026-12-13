@@ -146,8 +146,8 @@ sealed unsafe partial class TrayMenu : NativeWindow, IDisposable
         var (item, siblings, _) = _entries[index];
         using var font = CreateFont();
         var widest = siblings.Max(i => TextRenderer.MeasureText(i.Text, font, Size.Empty, TextFormatFlags.NoPrefix).Width);
-        // Windows adds room for a check mark to every owner-drawn item's width; take it back.
-        measure->ItemWidth = (uint)Math.Max(S(MinWidth), S(TextIndent) + widest + S(RightPadding) - GetSystemMetrics(SmCxMenuCheck));
+        // Windows adds room for a check mark, less a pixel, to every owner-drawn item's width; take it back.
+        measure->ItemWidth = (uint)Math.Max(S(MinWidth), S(TextIndent) + widest + S(RightPadding) - (GetSystemMetrics(SmCxMenuCheck) - 1));
         var (top, bottom) = EdgePadding(index);
         measure->ItemHeight = (uint)(S(item.IsSeparator ? SeparatorHeight : RowHeight) + top + bottom);
     }

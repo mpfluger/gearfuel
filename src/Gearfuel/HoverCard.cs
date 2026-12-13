@@ -55,7 +55,7 @@ sealed partial class HoverCard : Form
     public void ShowNear(Point pointer, IReadOnlyList<DeviceStatus> devices, bool showsPace)
     {
         _devices = devices;
-        _showsPace = showsPace;
+        _showsPace = ShowsPaceColumn(devices, showsPace);
         var width = Width100 + (showsPace ? Gap100 + PaceColumn100 : 0);
         var height = 2 * Padding100 + (devices.Count > 0 ? HeaderHeight100 + devices.Count * RowHeight100 : RowHeight100);
         var size = new Size(Scale(width), Scale(height));
@@ -152,6 +152,10 @@ sealed partial class HoverCard : Form
         { TimeLeft: { AtLeast: true } left } => $"{TimeText.Hours(TimeSpan.FromHours(Math.Min(left.Duration.TotalHours, 100)))}+",
         { TimeLeft: { } left } => TimeText.Hours(left.Duration),
     };
+
+    /// <summary>Once a device has a pace to show: an empty column would only take room from the names.</summary>
+    internal static bool ShowsPaceColumn(IReadOnlyList<DeviceStatus> devices, bool chosen) =>
+        chosen && devices.Any(d => d.AtYourPace is not null);
 
     /// <summary>Blank while charging, and until the device has been used on a whole day.</summary>
     internal static string PaceColumn(DeviceStatus device) => device.AtYourPace switch

@@ -172,7 +172,7 @@ sealed class TrayApp : ApplicationContext
     // Theme, accent color or display scaling changed: redraw with the new colors and icon size.
     void OnAppearanceChanged(object? sender, EventArgs e) => UpdateIcon();
 
-    void ShowMenu()
+    void ShowMenu(bool withKeyboard)
     {
         // Clicking the icon while the menu is open closes the menu, and Windows then passes that same click
         // on to the icon; it must not reopen the menu. Enter can also arrive twice while the menu opens.
@@ -180,14 +180,14 @@ sealed class TrayApp : ApplicationContext
 
         HideCard();
         _menuOpen = true;
-        // Each device as a line of its own, for keyboard and screen reader users, whom the card doesn't reach.
-        IEnumerable<TrayMenuItem> devices = _devices.Count > 0
-            ? _devices.Select(d => new TrayMenuItem(MenuLine(d, _settings.DaysAtYourPace), Enabled: false))
-            : [new("No devices with a battery found", Enabled: false)];
+        // Opened with the keyboard, the menu lists each device too, as the card shows only on hover; screen readers
+        // read these lines. With the mouse, the card has shown them already.
+        IEnumerable<TrayMenuItem> devices = !withKeyboard ? []
+            : _devices.Count > 0 ? [.. _devices.Select(d => new TrayMenuItem(MenuLine(d, _settings.DaysAtYourPace), Enabled: false)), TrayMenuItem.Separator]
+            : [new("No devices with a battery found", Enabled: false), TrayMenuItem.Separator];
         _menu.Show(Cursor.Position,
         [
             .. devices,
-            TrayMenuItem.Separator,
             new($"Gearfuel {AppInfo.Version}", () => Process.Start(new ProcessStartInfo(AppInfo.RepositoryUrl) { UseShellExecute = true })),
             new("Copy diagnostics", CopyDiagnostics),
             TrayMenuItem.Separator,

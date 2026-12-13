@@ -21,6 +21,17 @@ public class HoverCardTests
     }
 
     [Fact]
+    public void PaceColumn_ShowsOnceADeviceHasAPace_IfChosen()
+    {
+        DeviceStatus learning = new("mouse", "Razer DeathAdder V3 HyperSpeed", 34, false, new(TimeSpan.FromHours(42)), TimeSpan.Zero);
+        var known = learning with { AtYourPace = new(TimeSpan.FromDays(9)) };
+
+        Assert.False(HoverCard.ShowsPaceColumn([learning], chosen: true)); // an empty column would only cut the names short
+        Assert.True(HoverCard.ShowsPaceColumn([learning, known], chosen: true));
+        Assert.False(HoverCard.ShowsPaceColumn([known], chosen: false));
+    }
+
+    [Fact]
     public void PaceColumn_ShowsHowLongTheUseLeftLasts_AtTheUsualUse()
     {
         static string Pace(TimeLeft? pace) => HoverCard.PaceColumn(new("id", "Device", 60, false, new(TimeSpan.FromHours(40)), TimeSpan.Zero) { AtYourPace = pace });

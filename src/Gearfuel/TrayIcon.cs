@@ -17,8 +17,8 @@ sealed unsafe partial class TrayIcon : NativeWindow, IDisposable
     string _text = "Gearfuel";
     bool _shown;
 
-    /// <summary>Clicked with either button, or chosen with the keyboard.</summary>
-    public event Action? Activated;
+    /// <summary>Clicked with either button, or chosen with the keyboard (true).</summary>
+    public event Action<bool>? Activated;
 
     /// <summary>The pointer moved over the icon.</summary>
     public event Action? Hovered;
@@ -80,8 +80,11 @@ sealed unsafe partial class TrayIcon : NativeWindow, IDisposable
                 case WmMouseMove:
                     Hovered?.Invoke();
                     break;
-                case NinSelect or NinKeySelect or WmContextMenu:
-                    Activated?.Invoke();
+                case NinKeySelect:
+                    Activated?.Invoke(true);
+                    break;
+                case NinSelect or WmContextMenu:
+                    Activated?.Invoke(false);
                     break;
             }
             return;
