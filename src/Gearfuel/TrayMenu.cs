@@ -58,6 +58,7 @@ sealed unsafe partial class TrayMenu : NativeWindow, IDisposable
         _metrics = Metrics.Current;
         _background = CreateSolidBrush(ColorTranslator.ToWin32(Theme.Background));
         var menu = Build(items);
+        var rounding = RoundMenus();
         int command;
         try
         {
@@ -72,10 +73,36 @@ sealed unsafe partial class TrayMenu : NativeWindow, IDisposable
         }
         finally
         {
+            if (rounding != 0) UnhookWindowsHookEx(rounding);
             Destroy(menu);
             DeleteObject(_background);
         }
         if (command > 0) _entries[command - 1].Item.Click?.Invoke();
+    }
+
+    // Windows 11 rounds its menus' corners, but not those of a menu whose items an app draws, and gives those a light
+    // gray border. So as each of Gearfuel's menu windows is created, before it shows, Gearfuel asks Windows for the
+    // taskbar menus' corners and a border like theirs: their translucent edge over the menu's color. Windows then
+    // draws the menu's shadow rounded too, so the square one menus have otherwise is turned off.
+    static nint RoundMenus() =>
+        Theme.Windows11 && !Theme.HighContrast ? SetWindowsHookExW(WhCbt, (nint)(delegate* unmanaged<int, nint, nint, nint>)&OnWindowEvent, 0, GetCurrentThreadId()) : 0;
+
+    [UnmanagedCallersOnly]
+    static nint OnWindowEvent(int code, nint wParam, nint lParam)
+    {
+        const int created = 3, classAtom = -32, menuClass = 0x8000, cornerPreference = 33, round = 2, borderColor = 34, classStyle = -26, dropShadow = 0x20000;
+        if (code == created && GetClassLongPtrW(wParam, classAtom) == menuClass)
+        {
+            var corners = round;
+            var border = ColorTranslator.ToWin32(Theme.IsLight ? Color.FromArgb(0xEA, 0xEA, 0xEA) : Color.FromArgb(0x1A, 0x1A, 0x1A));
+            if (DwmSetWindowAttribute(wParam, cornerPreference, ref corners, sizeof(int)) >= 0)
+            {
+                DwmSetWindowAttribute(wParam, borderColor, ref border, sizeof(int));
+                var style = GetClassLongPtrW(wParam, classStyle);
+                if ((style & dropShadow) != 0) SetClassLongPtrW(wParam, classStyle, style & ~dropShadow);
+            }
+        }
+        return CallNextHookEx(0, code, wParam, lParam);
     }
 
     internal nint Build(IReadOnlyList<TrayMenuItem> items)
@@ -249,7 +276,7 @@ sealed unsafe partial class TrayMenu : NativeWindow, IDisposable
 
     public void Dispose() => DestroyHandle();
 
-    const int WmMeasureItem = 0x2C, WmDrawItem = 0x2B, WmNull = 0x0;
+    const int WmMeasureItem = 0x2C, WmDrawItem = 0x2B, WmNull = 0x0, WhCbt = 5;
     const uint MsaaMenuSignature = 0xAA0DF00D;
     const uint MfChecked = 0x8, MfPopup = 0x10, MfSeparator = 0x800, MfOwnerDraw = 0x100;
     const uint TpmRightButton = 0x2, TpmBottomAlign = 0x20, TpmReturnCmd = 0x100;
@@ -300,6 +327,28 @@ sealed unsafe partial class TrayMenu : NativeWindow, IDisposable
 
     [LibraryImport("user32.dll")]
     private static partial nint CreatePopupMenu();
+
+    [LibraryImport("user32.dll")]
+    private static partial nint SetWindowsHookExW(int hook, nint procedure, nint module, uint thread);
+
+    [LibraryImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static partial bool UnhookWindowsHookEx(nint hook);
+
+    [LibraryImport("user32.dll")]
+    private static partial nint CallNextHookEx(nint hook, int code, nint wParam, nint lParam);
+
+    [LibraryImport("kernel32.dll")]
+    private static partial uint GetCurrentThreadId();
+
+    [LibraryImport("user32.dll")]
+    private static partial nint GetClassLongPtrW(nint window, int index);
+
+    [LibraryImport("user32.dll")]
+    private static partial nint SetClassLongPtrW(nint window, int index, nint value);
+
+    [LibraryImport("dwmapi.dll")]
+    private static partial int DwmSetWindowAttribute(nint window, int attribute, ref int value, int size);
 
     [LibraryImport("user32.dll")]
     [return: MarshalAs(UnmanagedType.Bool)]
