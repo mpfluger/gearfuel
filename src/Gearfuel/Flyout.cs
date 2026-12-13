@@ -230,9 +230,9 @@ sealed unsafe partial class Flyout : Form
     void Render(Fonts fonts, Style style)
     {
         using var canvas = new Bitmap(_layout.Size.Width, _layout.Size.Height, PixelFormat.Format32bppArgb);
-        // Windows 11's own background turns solid by itself while transparency effects are off; Windows 10's blur is
-        // turned off then, and the card drawn solid.
-        var seeThrough = !Theme.HighContrast && (SystemBackdrop || Theme.Transparency);
+        // While transparency effects are off, the background is turned off and the card drawn solid, in Windows' own
+        // card colors, rather than in whatever Windows shows instead of its background then.
+        var seeThrough = !Theme.HighContrast && Theme.Transparency;
         using (var g = Graphics.FromImage(canvas))
             g.Clear(seeThrough ? Color.Transparent : Theme.Card);
         var i = 0;

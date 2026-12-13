@@ -32,6 +32,7 @@ static partial class Program
             {
                 Registry.SetValue(Personalize, "SystemUsesLightTheme", light ? 1 : 0, RegistryValueKind.DWord);
                 Registry.SetValue(Personalize, "AppsUseLightTheme", light ? 1 : 0, RegistryValueKind.DWord);
+                ThemeChanged();
                 Shoot(folder, light ? "light" : "dark");
             }
         }
@@ -39,7 +40,17 @@ static partial class Program
         {
             if (system is int s) Registry.SetValue(Personalize, "SystemUsesLightTheme", s, RegistryValueKind.DWord);
             if (apps is int a) Registry.SetValue(Personalize, "AppsUseLightTheme", a, RegistryValueKind.DWord);
+            ThemeChanged();
         }
+    }
+
+    // Tells Windows, as Settings does, so the taskbar switches theme too.
+    static void ThemeChanged()
+    {
+        const nint everyWindow = 0xFFFF;
+        const uint settingChange = 0x1A, abortIfHung = 0x2;
+        SendMessageTimeoutW(everyWindow, settingChange, 0, "ImmersiveColorSet", abortIfHung, 5000, out _);
+        Wait(1500);
     }
 
     static void Shoot(string folder, string theme)
@@ -127,4 +138,7 @@ static partial class Program
     [LibraryImport("user32.dll")]
     [return: MarshalAs(UnmanagedType.Bool)]
     private static partial bool EndMenu();
+
+    [LibraryImport("user32.dll", StringMarshalling = StringMarshalling.Utf16)]
+    private static partial nint SendMessageTimeoutW(nint window, uint message, nint wParam, string lParam, uint flags, uint timeout, out nint result);
 }
