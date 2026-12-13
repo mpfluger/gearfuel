@@ -13,7 +13,7 @@ sealed record DeviceStatus(string Id, string Name, int Percent, bool Charging, T
     // Less than a session of use, e.g. an evening's play.
     static readonly TimeSpan Session = TimeSpan.FromHours(2);
     // Devices that stop answering are often just asleep, so their last level stays as is for a while.
-    static readonly TimeSpan UnreachableAfter = TimeSpan.FromMinutes(15);
+    internal static readonly TimeSpan UnreachableAfter = TimeSpan.FromMinutes(15);
 
     public bool Unreachable => SinceSeen > UnreachableAfter;
 
@@ -34,6 +34,9 @@ sealed record DeviceStatus(string Id, string Name, int Percent, bool Charging, T
     /// <summary>How long the hours of use left last at the device's usual use; null while charging or unknown.</summary>
     public TimeLeft? AtYourPace { get; init; }
 
+    /// <summary>Not heard from since Gearfuel started: listed from what it reported last time, until it wakes.</summary>
+    public bool Remembered { get; init; }
+
     /// <summary>The percentage as the card and reminders show it, e.g. "~60%" for a rough one.</summary>
     public string Level => Approximate ? $"~{Percent}%" : $"{Percent}%";
 
@@ -53,8 +56,11 @@ sealed class DeviceTracker(Forecast forecast)
     static readonly TimeSpan Asleep = TimeSpan.FromMinutes(3);
     // Right after the PC wakes, devices take a few seconds to come back, so one missing then isn't gone yet.
     static readonly TimeSpan WakingUp = TimeSpan.FromSeconds(30);
+    // On start, devices asleep behind a receiver that's plugged in are listed from their last reading, unless unused
+    // this long: then they're likely paired elsewhere, or put away.
+    static readonly TimeSpan RememberFor = TimeSpan.FromDays(30);
 
-    readonly Dictionary<string, (BatteryReading Reading, TimeSpan Unanswered)> _devices = [];
+    readonly Dictionary<string, (BatteryReading Reading, TimeSpan Unanswered, bool Remembered)> _devices = [];
     DateTimeOffset? _lastUpdate;
     DateTimeOffset _awakeSince;
 
@@ -62,6 +68,7 @@ sealed class DeviceTracker(Forecast forecast)
     public IReadOnlyList<DeviceStatus> Update(IReadOnlyList<BatteryReading> readings, DateTimeOffset now, IReadOnlySet<string>? connections = null)
     {
         forecast.Watch(now);
+        if (_lastUpdate is null) Remember(now, connections);
         var elapsed = now - (_lastUpdate ?? now);
         _lastUpdate = now;
         if (elapsed > Asleep || elapsed < TimeSpan.Zero)
@@ -70,7 +77,7 @@ sealed class DeviceTracker(Forecast forecast)
             _awakeSince = now;
         }
         foreach (var id in _devices.Keys.ToList())
-            _devices[id] = (_devices[id].Reading, _devices[id].Unanswered + elapsed);
+            _devices[id] = _devices[id] with { Unanswered = _devices[id].Unanswered + elapsed };
 
         var answered = readings.Select(r => r.Id).ToHashSet();
         foreach (var reading in readings)
@@ -82,9 +89,10 @@ sealed class DeviceTracker(Forecast forecast)
                 foreach (var moved in _devices.Where(d => d.Value.Reading.Name == reading.Name && !answered.Contains(d.Key)).Select(d => d.Key).ToList())
                     _devices.Remove(moved);
             }
-            _devices[reading.Id] = (reading, TimeSpan.Zero);
+            _devices[reading.Id] = (reading, TimeSpan.Zero, Remembered: false);
             if (reading.FormerId is { } formerId) forecast.Adopt(formerId, reading.Id);
             forecast.Observe(reading.Id, reading.Level, reading.Charging, now, reading.Step);
+            forecast.Describe(reading.Id, reading.Name, reading.Connection, reading.Approximate, now);
         }
         foreach (var id in _devices.Where(d => d.Value.Reading.Connection is null && d.Value.Unanswered > ForgetAfter || IsGone(d.Value.Reading)).Select(d => d.Key).ToList())
             _devices.Remove(id);
@@ -93,10 +101,11 @@ sealed class DeviceTracker(Forecast forecast)
             now - _awakeSince >= WakingUp && reading.Connection is { } connection && connections?.Contains(connection) == false;
 
         return _devices.Values
-            .Select(d => (d.Reading, d.Unanswered, Left: forecast.Estimate(d.Reading.Id, d.Reading.Level, d.Reading.Charging)))
+            .Select(d => (d.Reading, d.Unanswered, d.Remembered, Left: forecast.Estimate(d.Reading.Id, d.Reading.Level, d.Reading.Charging)))
             .Select(d => new DeviceStatus(d.Reading.Id, d.Reading.Name, d.Reading.Percent, d.Reading.Charging, d.Left, d.Unanswered)
             {
                 Approximate = d.Reading.Approximate,
+                Remembered = d.Remembered,
                 AtYourPace = d.Left is { } left && !d.Reading.Charging ? forecast.AtYourPace(d.Reading.Id, left, now) : null,
             })
             // Devices that need charging, then the rest, then charging ones. Within each, the one that runs out soonest
@@ -105,5 +114,26 @@ sealed class DeviceTracker(Forecast forecast)
             .ThenBy(d => d.HoursLeft is null)
             .ThenBy(d => d.HoursLeft ?? d.Percent)
             .ToList();
+    }
+
+    // Lists the devices that were around when Gearfuel last ran and are likely just asleep now: their receiver is
+    // plugged in. One whose connection can't be seen, or that was last charging (and so read through its cable, now
+    // likely gone), waits until it answers.
+    void Remember(DateTimeOffset now, IReadOnlySet<string>? connections)
+    {
+        foreach (var device in forecast.Remembered())
+        {
+            if (device.Charging || now - device.LastSeen > RememberFor) continue;
+            if (device.Connection is null || connections?.Contains(device.Connection) != true) continue;
+            var reading = new BatteryReading(device.Id, device.Name, (int)Math.Round(device.Percent), Charging: false)
+            {
+                Level = device.Percent,
+                Approximate = device.Approximate,
+                Connection = device.Connection,
+            };
+            // Asleep since it was last seen, as far as anyone can tell, so it's shown as asleep right away.
+            var since = now - device.LastSeen;
+            _devices[device.Id] = (reading, since > DeviceStatus.UnreachableAfter ? since : DeviceStatus.UnreachableAfter + TimeSpan.FromMinutes(1), Remembered: true);
+        }
     }
 }

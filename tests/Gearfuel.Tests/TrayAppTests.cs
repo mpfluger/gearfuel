@@ -22,13 +22,12 @@ public class TrayAppTests
         var left = new TimeLeft(TimeSpan.FromHours(1));
         DeviceStatus pad = new("pad", "DualShock 4", 37, false, left, TimeSpan.Zero) { AtYourPace = new(TimeSpan.FromDays(21)) };
 
-        Assert.Equal("DualShock 4: 37%, 1h of use, 3 weeks until empty", TrayApp.MenuLine(pad, showsPace: true));
-        Assert.Equal("DualShock 4: 37%, 1h of use", TrayApp.MenuLine(pad, showsPace: false));
-        Assert.Equal("DualShock 4: 37%, 100h+ of use", TrayApp.MenuLine(pad with { TimeLeft = new(TimeSpan.FromHours(150), AtLeast: true), AtYourPace = null }, showsPace: true));
-        Assert.Equal("DualShock 4: 37%", TrayApp.MenuLine(pad with { TimeLeft = null, AtYourPace = null }, showsPace: true)); // still learning
-        Assert.Equal("DualShock 4: 60%, 40m until full", TrayApp.MenuLine(pad with { Percent = 60, Charging = true, TimeLeft = new(TimeSpan.FromMinutes(40)) }, showsPace: true));
-        Assert.Equal("DualShock 4: 60%, charging", TrayApp.MenuLine(pad with { Percent = 60, Charging = true, TimeLeft = null }, showsPace: true));
-        Assert.Equal("DualShock 4: 100%, full", TrayApp.MenuLine(pad with { Percent = 100, Charging = true }, showsPace: true));
+        Assert.Equal("DualShock 4: 37%, 1h of use, 3 weeks until empty", TrayApp.MenuLine(pad));
+        Assert.Equal("DualShock 4: 37%, 100h+ of use", TrayApp.MenuLine(pad with { TimeLeft = new(TimeSpan.FromHours(150), AtLeast: true), AtYourPace = null }));
+        Assert.Equal("DualShock 4: 37%", TrayApp.MenuLine(pad with { TimeLeft = null, AtYourPace = null })); // still learning
+        Assert.Equal("DualShock 4: 60%, 40m until full", TrayApp.MenuLine(pad with { Percent = 60, Charging = true, TimeLeft = new(TimeSpan.FromMinutes(40)) }));
+        Assert.Equal("DualShock 4: 60%, charging", TrayApp.MenuLine(pad with { Percent = 60, Charging = true, TimeLeft = null }));
+        Assert.Equal("DualShock 4: 100%, full", TrayApp.MenuLine(pad with { Percent = 100, Charging = true }));
     }
 
     [Fact]

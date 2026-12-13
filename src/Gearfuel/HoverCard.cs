@@ -6,18 +6,17 @@ namespace Gearfuel;
 /// <summary>Every device on a tile of its own, shown while the pointer rests on the tray icon.</summary>
 sealed partial class HoverCard : Form
 {
-    // Windows 11 rounds its popups' corners and draws their border; Windows 10's are square, with a drawn border.
-    static readonly bool RoundsCorners = Environment.OSVersion.Version.Build >= 22000;
-
     // Layout in pixels at 100% scaling. Each tile: the device's ring, its name beside it, and below the name a column
-    // for each of its battery, use left and days until empty.
-    const int Outer100 = 6, TileGap100 = 6, TilePadding100 = 14, Corner100 = 8;
+    // for each of its battery, time remaining and days until empty.
+    const int Outer100 = 6, TileGap100 = 6, TilePadding100 = 14;
     const int Ring100 = 52, RingGap100 = 14, ColumnGap100 = 16, ValueGap100 = 7;
     // The text beside the ring is at least this wide, so the columns spread out, and names longer than the widest are
     // cut short.
     const int MinText100 = 236, MaxText100 = 320;
-    const int NameSize100 = 15, ValueSize100 = 15, LabelSize100 = 12;
+    const int LabelSize100 = 12;
     const string NoDevices = "No devices with a battery found";
+    // After the name of a device that hasn't answered for a while, shown with its last reading.
+    const string Asleep = " · Asleep";
     // Beyond this, how long a device lasts no longer matters for when to charge it.
     static readonly TimeSpan MaxPace = TimeSpan.FromDays(12 * 7);
 
@@ -32,11 +31,25 @@ sealed partial class HoverCard : Form
     /// <summary>What a tile's text is drawn in.</summary>
     internal enum Kind { Name, Value, Label }
 
-    internal sealed class Fonts(Func<int, int> scale) : IDisposable
+    /// <summary>
+    /// How the card looks on each Windows: Windows 11 puts a flyout's content on cards with small rounded corners and
+    /// sets text in Segoe UI Variable at 14 px; Windows 10 lists it flat, in Segoe UI at 15 px.
+    /// </summary>
+    internal sealed record Style(bool Tiles, int Corner100, int TextSize100, string Font)
     {
-        public readonly Font Name = new("Segoe UI Semibold", scale(NameSize100), GraphicsUnit.Pixel);
-        public readonly Font Value = new("Segoe UI Semibold", scale(ValueSize100), GraphicsUnit.Pixel);
-        public readonly Font Label = new("Segoe UI", scale(LabelSize100), GraphicsUnit.Pixel);
+        public static readonly Style Windows11 = new(Tiles: true, Corner100: 4, TextSize100: 14, Theme.TextFont);
+        public static readonly Style Windows10 = new(Tiles: false, Corner100: 0, TextSize100: 15, "Segoe UI");
+        public static Style Current => Theme.Windows11 ? Windows11 : Windows10;
+
+        /// <summary>What's behind a device's ring and text.</summary>
+        public Color Background => Tiles ? Theme.Tile : Theme.Card;
+    }
+
+    internal sealed class Fonts(Func<int, int> scale, Style style) : IDisposable
+    {
+        public readonly Font Name = new($"{style.Font} Semibold", scale(style.TextSize100), GraphicsUnit.Pixel);
+        public readonly Font Value = new($"{style.Font} Semibold", scale(style.TextSize100), GraphicsUnit.Pixel);
+        public readonly Font Label = new(style.Font, scale(LabelSize100), GraphicsUnit.Pixel);
 
         public Font For(Kind kind) => kind switch { Kind.Name => Name, Kind.Value => Value, _ => Label };
 
@@ -64,7 +77,7 @@ sealed partial class HoverCard : Form
     protected override void OnHandleCreated(EventArgs e)
     {
         base.OnHandleCreated(e);
-        if (!RoundsCorners) return;
+        if (!Theme.Windows11) return;
         const int cornerPreference = 33, round = 2;
         var preference = round;
         DwmSetWindowAttribute(Handle, cornerPreference, ref preference, sizeof(int));
@@ -82,12 +95,11 @@ sealed partial class HoverCard : Form
     }
 
     /// <summary>Shows the devices next to the pointer, on the side of the taskbar facing the screen.</summary>
-    /// <param name="showsPace">Whether to show how long each device lasts at its usual use.</param>
-    public void ShowNear(Point pointer, IReadOnlyList<DeviceStatus> devices, bool showsPace)
+    public void ShowNear(Point pointer, IReadOnlyList<DeviceStatus> devices)
     {
         _devices = devices;
-        using (var fonts = new Fonts(Scale))
-            _layout = Arrange(devices, showsPace, Scale, fonts.Measure);
+        using (var fonts = new Fonts(Scale, Style.Current))
+            _layout = Arrange(devices, Scale, fonts.Measure);
         var size = _layout.Size;
         var area = Screen.FromPoint(pointer).WorkingArea;
         var margin = Scale(8);
@@ -105,26 +117,36 @@ sealed partial class HoverCard : Form
 
     protected override void OnPaint(PaintEventArgs e)
     {
-        var g = e.Graphics;
-        g.Clear(Theme.Background);
-        if (!RoundsCorners)
+        using var fonts = new Fonts(Scale, Style.Current);
+        DrawCard(e.Graphics, ClientSize, _devices, _layout, fonts, Scale, Style.Current);
+    }
+
+    /// <summary>Draws the card: on Windows 11, a tile for each device; on Windows 10, a row each, between hairlines.</summary>
+    internal static void DrawCard(Graphics g, Size size, IReadOnlyList<DeviceStatus> devices, Tiles layout, Fonts fonts, Func<int, int> scale, Style style)
+    {
+        g.Clear(Theme.Card);
+        // Windows 11 draws the border of its rounded popups; Windows 10's are square, with a drawn border.
+        if (!style.Tiles)
         {
             using var border = new Pen(Theme.Border);
-            g.DrawRectangle(border, 0, 0, Width - 1, Height - 1);
+            g.DrawRectangle(border, 0, 0, size.Width - 1, size.Height - 1);
         }
 
-        using var fonts = new Fonts(Scale);
-        var outer = Scale(Outer100);
-        if (_devices.Count == 0)
+        var outer = scale(Outer100);
+        var padding = scale(TilePadding100);
+        if (devices.Count == 0)
         {
-            var padding = Scale(TilePadding100);
             TextRenderer.DrawText(g, NoDevices, fonts.Label, new Point(padding, padding), Theme.SecondaryText, Line);
             return;
         }
-        for (var i = 0; i < _devices.Count; i++)
+        var gap = scale(TileGap100);
+        using var separator = new Pen(Theme.Separator);
+        for (var i = 0; i < devices.Count; i++)
         {
-            var tile = new Rectangle(outer, outer + i * (_layout.TileHeight + Scale(TileGap100)), _layout.TileWidth, _layout.TileHeight);
-            DrawTile(g, _devices[i], tile, _layout, fonts, Scale);
+            var tile = new Rectangle(outer, outer + i * (layout.TileHeight + gap), layout.TileWidth, layout.TileHeight);
+            if (!style.Tiles && i > 0)
+                g.DrawLine(separator, tile.Left + padding, tile.Top - (gap + 1) / 2, tile.Right - padding, tile.Top - (gap + 1) / 2);
+            DrawTile(g, devices[i], tile, layout, fonts, scale, style);
         }
     }
 
@@ -134,16 +156,16 @@ sealed partial class HoverCard : Form
     /// </summary>
     /// <param name="scale">From pixels at 100% to pixels on the card's monitor.</param>
     /// <param name="measure">A text's width in the font it's drawn in.</param>
-    internal static Tiles Arrange(IReadOnlyList<DeviceStatus> devices, bool showsPace, Func<int, int> scale, Func<string, Kind, int> measure)
+    internal static Tiles Arrange(IReadOnlyList<DeviceStatus> devices, Func<int, int> scale, Func<string, Kind, int> measure)
     {
         var padding = scale(TilePadding100);
         if (devices.Count == 0)
             return new(new(padding + measure(NoDevices, Kind.Label) + padding, 2 * padding + scale(LabelSize100 + 4)), 0, 0, 0, []);
 
-        var columns = Columns(showsPace && devices.Any(d => d.AtYourPace is not null));
+        var columns = Columns(devices.Any(d => d.AtYourPace is not null));
         var widths = columns.Select(column => devices.Max(d => column(d) is { } cell ? Math.Max(measure(cell.Label, Kind.Label), measure(cell.Value, Kind.Value)) : 0)).ToArray();
         var gap = scale(ColumnGap100);
-        var name = Math.Min(devices.Max(d => measure(d.Name, Kind.Name)), scale(MaxText100));
+        var name = Math.Min(devices.Max(d => measure(d.Name, Kind.Name) + (d.Unreachable ? measure(Asleep, Kind.Name) : 0)), scale(MaxText100));
         var text = Math.Max(scale(MinText100), Math.Max(name, widths.Sum() + gap * (widths.Length - 1)));
         var x = new int[widths.Length];
         for (var i = 1; i < x.Length; i++) x[i] = Math.Max(text * i / x.Length, x[i - 1] + widths[i - 1] + gap);
@@ -160,21 +182,34 @@ sealed partial class HoverCard : Form
     /// Draws a device's tile. The ring is the one in the tray icon. The name's top and the labels' bottom are on the
     /// ring's top and bottom edges, to the pixel: text is placed by where it really draws, not by its line height.
     /// </summary>
-    internal static void DrawTile(Graphics g, DeviceStatus device, Rectangle tile, Tiles layout, Fonts fonts, Func<int, int> scale)
+    internal static void DrawTile(Graphics g, DeviceStatus device, Rectangle tile, Tiles layout, Fonts fonts, Func<int, int> scale, Style style)
     {
+        var smoothing = g.SmoothingMode;
         g.SmoothingMode = SmoothingMode.AntiAlias;
-        using (var shape = Rounded(tile, scale(Corner100)))
-        using (var fill = new SolidBrush(Theme.Tile))
+        if (style.Tiles)
+        {
+            using var shape = Rounded(new Rectangle(tile.X, tile.Y, tile.Width - 1, tile.Height - 1), scale(style.Corner100));
+            using var fill = new SolidBrush(Theme.Tile);
+            using var edge = new Pen(Theme.TileEdge);
             g.FillPath(fill, shape);
+            g.DrawPath(edge, shape);
+        }
 
         var padding = scale(TilePadding100);
         var ring = new Rectangle(tile.X + padding, tile.Y + padding, scale(Ring100), scale(Ring100));
-        DrawRing(g, device, ring, scale(100) / 100f);
+        DrawRing(g, device, ring, scale(100) / 100f, style.Background);
+        g.SmoothingMode = smoothing;
 
         var x = ring.Right + scale(RingGap100);
         var color = device.Unreachable ? Theme.SecondaryText : Theme.Text;
-        TextRenderer.DrawText(g, device.Name, fonts.Name, new Rectangle(x, ring.Top - Ink(device.Name, fonts.Name).Top, layout.TextWidth, 2 * fonts.Name.Height),
+        // A long name is cut short before "Asleep" is.
+        var nameY = ring.Top - Ink(device.Name, fonts.Name).Top;
+        var asleep = device.Unreachable ? fonts.Measure(Asleep, Kind.Name) : 0;
+        var nameWidth = Math.Min(fonts.Measure(device.Name, Kind.Name), layout.TextWidth - asleep);
+        TextRenderer.DrawText(g, device.Name, fonts.Name, new Rectangle(x, nameY, nameWidth, 2 * fonts.Name.Height),
             color, Line | TextFormatFlags.EndEllipsis);
+        if (device.Unreachable)
+            TextRenderer.DrawText(g, Asleep, fonts.Name, new Point(x + nameWidth, nameY), Theme.SecondaryText, Line);
 
         // Every tile's labels and values share the same lines, whatever their letters: the labels end where "Battery",
         // on every tile, does, and the values stand on a digit's baseline.
@@ -185,7 +220,7 @@ sealed partial class HoverCard : Form
         for (var i = 0; i < cells.Length; i++)
         {
             if (cells[i] is not { } cell) continue;
-            // The ring says a device is low; red says why: its level, its use left, or both.
+            // The ring says a device is low; red says why: its level, its time remaining, or both.
             var valueColor = i switch
             {
                 0 when device.LowLevel => Theme.For(Tone.Low),
@@ -198,21 +233,21 @@ sealed partial class HoverCard : Form
         }
     }
 
-    static Func<DeviceStatus, (string Label, string Value)?>[] Columns(bool showsPace) =>
-        showsPace ? [Battery, UseColumn, PaceColumn] : [Battery, UseColumn];
+    static Func<DeviceStatus, (string Label, string Value)?>[] Columns(bool anyPace) =>
+        anyPace ? [Battery, UseColumn, PaceColumn] : [Battery, UseColumn];
 
     static (string, string)? Battery(DeviceStatus device) => ("Battery", device.Level);
 
-    /// <summary>Hours of use left, or while charging, the time until full.</summary>
+    /// <summary>Hours of use remaining, as Windows words a battery's time, or while charging, the time until full.</summary>
     internal static (string Label, string Value)? UseColumn(DeviceStatus device) => device switch
     {
         { Charging: true, Percent: >= 100 } => ("Charging", "Full"),
         { Charging: true, TimeLeft: { } left } => ("Until full", TimeText.Short(left.Duration)),
         { Charging: true } => ("Until full", "Learning…"),
-        { TimeLeft: null } => ("Use left", "Learning…"), // until the forecast has enough history
+        { TimeLeft: null } => ("Remaining", "Learning…"), // until the forecast has enough history
         // A floor only says "plenty" beyond a point, and stays short that way.
-        { TimeLeft: { AtLeast: true } left } => ("Use left", $"{TimeText.Hours(TimeSpan.FromHours(Math.Min(left.Duration.TotalHours, 100)))}+"),
-        { TimeLeft: { } left } => ("Use left", TimeText.Hours(left.Duration)),
+        { TimeLeft: { AtLeast: true } left } => ("Remaining", $"{TimeText.Hours(TimeSpan.FromHours(Math.Min(left.Duration.TotalHours, 100)))}+"),
+        { TimeLeft: { } left } => ("Remaining", TimeText.Hours(left.Duration)),
     };
 
     /// <summary>How long the use left lasts at the device's usual use; none while charging, or before it was used on a whole day.</summary>
@@ -225,7 +260,7 @@ sealed partial class HoverCard : Form
     };
 
     // The tray icon's ring, as wide as the given square: the icon leaves a margin around its ring.
-    static void DrawRing(Graphics g, DeviceStatus device, Rectangle ring, float scale)
+    static void DrawRing(Graphics g, DeviceStatus device, Rectangle ring, float scale, Color background)
     {
         const float iconToRing = 0.94f;
         var icon = ring.Width / iconToRing;
@@ -233,7 +268,7 @@ sealed partial class HoverCard : Form
         RingIcon.Draw(g, new RectangleF(ring.X - margin, ring.Y - margin, icon, icon), RingIcon.For(device), inner: null);
         if (!device.Charging) return;
 
-        // A bolt on top of the ring, cut out of it by an outline in the tile's color.
+        // A bolt on top of the ring, cut out of it by an outline in the color behind it.
         var stroke = icon * 0.15f;
         var height = ring.Width * 0.3f;
         var unit = height / 16;
@@ -241,7 +276,7 @@ sealed partial class HoverCard : Form
         PointF[] corners = [new(7.2f, 0), new(1.6f, 9), new(5.1f, 9), new(2.9f, 16), new(8.6f, 6.4f), new(5.2f, 6.4f)];
         using var bolt = new GraphicsPath();
         bolt.AddPolygon(corners.Select(p => new PointF(center.X + (p.X - 5.1f) * unit, center.Y + (p.Y - 8) * unit)).ToArray());
-        using var outline = new Pen(Theme.Tile, Math.Max(1.8f * scale, stroke * 0.45f)) { LineJoin = LineJoin.Round };
+        using var outline = new Pen(background, Math.Max(1.8f * scale, stroke * 0.45f)) { LineJoin = LineJoin.Round };
         using var fill = new SolidBrush(Theme.For(Tone.Charging));
         g.DrawPath(outline, bolt);
         g.FillPath(fill, bolt);

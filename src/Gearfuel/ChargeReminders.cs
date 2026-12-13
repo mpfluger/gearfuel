@@ -28,6 +28,8 @@ sealed class ChargeReminders
         _previous = devices;
         foreach (var device in devices.Concat(vanished))
         {
+            // Listed from the last run, before it wakes: it was reminded about then, when it fell asleep.
+            if (device.Remembered) continue;
             var paused = device.SinceSeen >= Paused || vanished.Contains(device);
             if (device.Charging)
             {

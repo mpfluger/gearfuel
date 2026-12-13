@@ -44,6 +44,12 @@ sealed class Forecast(string? path)
         /// <summary>How far apart the levels the device reports are, e.g. 10 points for a DualShock 4.</summary>
         public double Step { get; set; } = 1;
 
+        // What the device is called and where it was last read, so it can be listed after a restart before it wakes.
+        // Missing in files from before version 1.12, until the device answers again.
+        public string? Name { get; set; }
+        public string? Connection { get; set; }
+        public bool Approximate { get; set; }
+
         // Points lost and hours in use (not charging), and points gained and hours charging. These sums fade over
         // time; their ratios are the paces.
         public double Drained { get; set; }
@@ -89,6 +95,26 @@ sealed class Forecast(string? path)
     public void Adopt(string formerId, string id)
     {
         if (!_devices.ContainsKey(id) && _devices.Remove(formerId, out var history)) _devices[id] = history;
+    }
+
+    /// <summary>A device's last reading, kept from an earlier run.</summary>
+    public sealed record Memory(string Id, string Name, double Percent, bool Charging, bool Approximate, string? Connection, DateTimeOffset LastSeen);
+
+    /// <summary>The devices whose last reading is known, with what they're called.</summary>
+    public IEnumerable<Memory> Remembered() => _devices
+        .Where(d => d.Value.Name is not null)
+        .Select(d => new Memory(d.Key, d.Value.Name!, d.Value.Percent, d.Value.Charging, d.Value.Approximate, d.Value.Connection, d.Value.LastSeen));
+
+    /// <summary>Notes what a device is called and where it was read, so it can be listed after a restart.</summary>
+    public void Describe(string id, string name, string? connection, bool approximate, DateTimeOffset now)
+    {
+        if (!_devices.TryGetValue(id, out var device)) return;
+        var changed = device.Name != name || device.Connection != connection;
+        device.Name = name;
+        device.Connection = connection;
+        device.Approximate = approximate;
+        // Saved right away, so a device that falls asleep soon after is still listed after a restart.
+        if (changed) Save(now);
     }
 
     /// <param name="step">How far apart the levels the device reports are.</param>

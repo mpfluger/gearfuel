@@ -48,14 +48,24 @@ static class Theme
     public static Color SecondaryText => IsLight ? Color.FromArgb(0x5F, 0x5F, 0x5F) : Color.FromArgb(0xA6, 0xA6, 0xA6);
     // Menu and card colors follow the Windows 10 taskbar menu.
     public static Color Background => IsLight ? Color.FromArgb(0xF2, 0xF2, 0xF2) : Color.FromArgb(0x2A, 0x2A, 0x2A);
-    /// <summary>Each device's tile on the card, a step lighter (or darker) than the card.</summary>
-    public static Color Tile => IsLight ? Color.FromArgb(0xE6, 0xE6, 0xE6) : Color.FromArgb(0x35, 0x35, 0x35);
+    /// <summary>Windows 11 rounds its popups and puts their content on cards; Windows 10's are square and flat.</summary>
+    public static readonly bool Windows11 = Environment.OSVersion.Version.Build >= 22000;
+
+    /// <summary>The card shown on hover: Windows 11's flyout color there, the menu's on Windows 10.</summary>
+    public static Color Card => !Windows11 ? Background : IsLight ? Color.FromArgb(0xF9, 0xF9, 0xF9) : Color.FromArgb(0x2C, 0x2C, 0x2C);
+
+    /// <summary>A device's tile on Windows 11's card, and its edge, as Windows 11 draws cards.</summary>
+    public static Color Tile => IsLight ? Color.FromArgb(0xFD, 0xFD, 0xFD) : Color.FromArgb(0x38, 0x38, 0x38);
+    public static Color TileEdge => IsLight ? Color.FromArgb(0xE5, 0xE5, 0xE5) : Color.FromArgb(0x24, 0x24, 0x24);
     public static Color Hover => IsLight ? Color.FromArgb(0xDA, 0xDA, 0xDA) : Color.FromArgb(0x41, 0x41, 0x41);
     public static Color Separator => IsLight ? Color.FromArgb(0xC4, 0xC4, 0xC4) : Color.FromArgb(0x4F, 0x4F, 0x4F);
     public static Color Border => IsLight ? Color.FromArgb(0xCF, 0xCF, 0xCF) : Color.FromArgb(0x48, 0x48, 0x48);
 
     /// <summary>Windows' icon font: Segoe Fluent Icons on Windows 11, Segoe MDL2 Assets on Windows 10.</summary>
     public static readonly string IconFont = IsInstalled("Segoe Fluent Icons") ? "Segoe Fluent Icons" : "Segoe MDL2 Assets";
+
+    /// <summary>Windows 11's text font, Segoe UI Variable, where it's installed; Segoe UI otherwise.</summary>
+    public static readonly string TextFont = IsInstalled("Segoe UI Variable Text") && IsInstalled("Segoe UI Variable Text Semibold") ? "Segoe UI Variable Text" : "Segoe UI";
 
     static bool IsInstalled(string font)
     {

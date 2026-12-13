@@ -5,9 +5,11 @@ namespace Gearfuel;
 
 enum RingColor { Automatic, Accent, Blue, Purple, Pink, Yellow }
 
-/// <summary>Choices made in the tray menu. Starting with Windows isn't one: it is the registry's Run entry itself.</summary>
-/// <param name="DaysAtYourPace">Whether the card shows how long each device lasts at its usual use.</param>
-sealed record Settings(RingColor RingColor = RingColor.Automatic, bool ChargeReminders = true, bool DaysAtYourPace = true)
+/// <summary>
+/// Choices made in the tray menu. Starting with Windows isn't one: it is the registry's Run entry itself. Files from
+/// versions before 1.12 may also hold DaysAtYourPace, a choice no longer offered, which is skipped.
+/// </summary>
+sealed record Settings(RingColor RingColor = RingColor.Automatic, bool ChargeReminders = true)
 {
     public static string DefaultPath => Path.Combine(AppInfo.DataDirectory, "settings.json");
 

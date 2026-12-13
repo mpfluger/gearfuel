@@ -17,6 +17,16 @@ public class ChargeRemindersTests
     }
 
     [Fact]
+    public void LowDevice_ListedFromTheLastRun_IsNotRemindedOf_UntilItAnswersAndPausesAgain()
+    {
+        Assert.Empty(_reminders.Update([Pad(15, awake: false) with { Remembered = true }])); // reminded of last run
+        Assert.Empty(_reminders.Update([]));  // its receiver unplugged
+
+        Assert.Empty(_reminders.Update([Pad(15, awake: true)]));
+        Assert.Single(_reminders.Update([Pad(15, awake: false)]));
+    }
+
+    [Fact]
     public void DeviceWithLessThanASessionOfUseLeft_IsRemindedOf_AboveTwentyPercent()
     {
         var pad = new DeviceStatus("pad1", "DualShock 4", 35, false, new TimeLeft(TimeSpan.FromHours(1.8)), TimeSpan.FromMinutes(3));

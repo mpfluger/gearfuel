@@ -156,6 +156,49 @@ public class DeviceTrackerTests
         Assert.Equal(2, devices.Count);
     }
 
+    [Fact]
+    public void AfterARestart_DevicesAsleepBehindAReceiverThatIsThere_AreListedFromTheirLastReading()
+    {
+        var path = Path.Combine(Path.GetTempPath(), $"gearfuel-test-{Guid.NewGuid():N}.json");
+        try
+        {
+            var before = new Forecast(path);
+            new DeviceTracker(before).Update(
+            [
+                new("mouse", "DeathAdder", 48, false) { Connection = "receiver" },
+                new("pad", "DualShock 4", 30, false) { Connection = "pad" }, // switched off since: its connection is gone
+                new("headset", "Arctis", 60, true) { Connection = "receiver" }, // last read charging, through its cable
+                new("xbox", "Xbox controller", 70, false), // read without a connection that can be seen
+            ], Start, new HashSet<string> { "receiver", "pad" });
+            before.Save();
+
+            var devices = new DeviceTracker(new Forecast(path)).Update([], Start.AddHours(10), new HashSet<string> { "receiver" });
+
+            var mouse = Assert.Single(devices);
+            Assert.Equal(("DeathAdder", 48, false, true, true), (mouse.Name, mouse.Percent, mouse.Charging, mouse.Unreachable, mouse.Remembered));
+
+            // Unused for over a month: likely paired elsewhere, or put away.
+            Assert.Empty(new DeviceTracker(new Forecast(path)).Update([], Start.AddDays(31), new HashSet<string> { "receiver" }));
+        }
+        finally
+        {
+            File.Delete(path);
+        }
+    }
+
+    [Fact]
+    public void RememberedDevice_ThatAnswers_IsListedOnce_AsItIsNow()
+    {
+        var forecast = new Forecast(path: null);
+        new DeviceTracker(forecast).Update([new("mouse", "DeathAdder", 48, false) { Connection = "receiver" }], Start, new HashSet<string> { "receiver" });
+
+        // Restarted, and the mouse answers on the first refresh.
+        var devices = new DeviceTracker(forecast).Update([new("mouse", "DeathAdder", 47, false) { Connection = "receiver" }], Start.AddMinutes(5), new HashSet<string> { "receiver" });
+
+        var mouse = Assert.Single(devices);
+        Assert.Equal((47, false, false), (mouse.Percent, mouse.Unreachable, mouse.Remembered));
+    }
+
     // Updates every minute, as while the PC is awake, with no device answering.
     IReadOnlyList<DeviceStatus> Silent(DateTimeOffset from, int minutes, IReadOnlySet<string>? connections = null)
     {

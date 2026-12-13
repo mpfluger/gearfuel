@@ -86,7 +86,7 @@ sealed class TrayApp : ApplicationContext
             _listed = listed;
             UpdateIcon();
             _trayIcon.Text = Summary(_devices);
-            if (_card.Visible) _card.ShowNear(_hoverPoint, _devices, _settings.DaysAtYourPace);
+            if (_card.Visible) _card.ShowNear(_hoverPoint, _devices);
             // Shown as notifications, which wait while Focus Assist is on, e.g. during a full-screen game.
             foreach (var reminder in _reminders.Update(_devices))
                 if (_settings.ChargeReminders) _trayIcon.ShowNotification(reminder.Title, reminder.Text);
@@ -139,14 +139,14 @@ sealed class TrayApp : ApplicationContext
             : "Gearfuel: " + string.Join("; ", devices.Select(d => $"{d.Name} {(d.Approximate ? "about " : "")}{d.Percent}%{(d.Charging ? ", charging" : d.Low ? ", low" : "")}"));
 
     /// <summary>A device as the menu lists it, in the card's words, e.g. "DualShock 4: 37%, 1h of use, 3 weeks until empty".</summary>
-    internal static string MenuLine(DeviceStatus device, bool showsPace)
+    internal static string MenuLine(DeviceStatus device)
     {
         var details = device switch
         {
             { Charging: true, Percent: >= 100 } => ", full",
             { Charging: true, TimeLeft: { } left } => $", {TimeText.Short(left.Duration)} until full",
             { Charging: true } => ", charging",
-            { TimeLeft: not null } => $", {HoverCard.UseColumn(device)?.Value} of use{(showsPace && HoverCard.PaceColumn(device) is { } pace ? $", {pace.Value} until empty" : "")}",
+            { TimeLeft: not null } => $", {HoverCard.UseColumn(device)?.Value} of use{(HoverCard.PaceColumn(device) is { } pace ? $", {pace.Value} until empty" : "")}",
             _ => "",
         };
         return $"{device.Name}: {device.Level}{details}";
@@ -183,7 +183,7 @@ sealed class TrayApp : ApplicationContext
         // Opened with the keyboard, the menu lists each device too, as the card shows only on hover; screen readers
         // read these lines. With the mouse, the card has shown them already.
         IEnumerable<TrayMenuItem> devices = !withKeyboard ? []
-            : _devices.Count > 0 ? [.. _devices.Select(d => new TrayMenuItem(MenuLine(d, _settings.DaysAtYourPace), Enabled: false)), TrayMenuItem.Separator]
+            : _devices.Count > 0 ? [.. _devices.Select(d => new TrayMenuItem(MenuLine(d), Enabled: false)), TrayMenuItem.Separator]
             : [new("No devices with a battery found", Enabled: false), TrayMenuItem.Separator];
         _menu.Show(Cursor.Position,
         [
@@ -192,7 +192,6 @@ sealed class TrayApp : ApplicationContext
             new("Copy diagnostics", CopyDiagnostics),
             TrayMenuItem.Separator,
             new("Ring color", Submenu: [.. Enum.GetValues<RingColor>().Select(color => new TrayMenuItem(Name(color), () => SetRingColor(color), Checked: color == Theme.RingColor))]),
-            new("Days until empty", () => Save(_settings with { DaysAtYourPace = !_settings.DaysAtYourPace }), Checked: _settings.DaysAtYourPace),
             new("Charge reminders", () => Save(_settings with { ChargeReminders = !_settings.ChargeReminders }), Checked: _settings.ChargeReminders),
             new("Start with Windows", () => StartWithWindows.Enabled = !StartWithWindows.Enabled, Checked: StartWithWindows.Enabled),
             TrayMenuItem.Separator,
@@ -245,7 +244,7 @@ sealed class TrayApp : ApplicationContext
         if (_menuOpen) return;
         _hoverPoint = Cursor.Position;
         if (!_card.Visible && DateTimeOffset.Now - _lastRefresh > HoverRefreshAfter) _ = RefreshAsync();
-        _card.ShowNear(_hoverPoint, _devices, _settings.DaysAtYourPace);
+        _card.ShowNear(_hoverPoint, _devices);
         _hoverTimer.Start();
     }
 

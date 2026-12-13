@@ -9,7 +9,15 @@ public sealed class SettingsTests : IDisposable
     {
         File.WriteAllText(_path, """{"RingColor":"Purple"}""");
 
-        Assert.Equal(new Settings(RingColor.Purple, ChargeReminders: true, DaysAtYourPace: true), Settings.Load(_path));
+        Assert.Equal(new Settings(RingColor.Purple, ChargeReminders: true), Settings.Load(_path));
+    }
+
+    [Fact]
+    public void FileWithAChoiceNoLongerOffered_KeepsTheOthers()
+    {
+        File.WriteAllText(_path, """{"RingColor":"Pink","ChargeReminders":false,"DaysAtYourPace":false}""");
+
+        Assert.Equal(new Settings(RingColor.Pink, ChargeReminders: false), Settings.Load(_path));
     }
 
     [Theory]
