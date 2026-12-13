@@ -94,7 +94,9 @@ sealed class Forecast(string? path)
     /// <summary>Moves what's known about a device to a new id, unless that id has a history already.</summary>
     public void Adopt(string formerId, string id)
     {
-        if (!_devices.ContainsKey(id) && _devices.Remove(formerId, out var history)) _devices[id] = history;
+        // With history under both, the former one is a stray copy of the same device's, e.g. from a reading that
+        // once had to fall back to its connection for an id; it's dropped rather than listed as a second device.
+        if (formerId != id && _devices.Remove(formerId, out var history)) _devices.TryAdd(id, history);
     }
 
     /// <summary>A device's last reading, kept from an earlier run.</summary>

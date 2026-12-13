@@ -53,4 +53,23 @@ public class RazerDevicesTests
         Convert.FromHexString(hex.Replace(" ", "")).CopyTo(reply, 0); // as captured, starting with the report id
         return reply;
     }
+
+    [Fact]
+    public void ADevice_WhoseSerialGoesUnanswered_KeepsTheIdItHad()
+    {
+        var razer = new RazerDevices();
+        Assert.Equal("razer:IO24", razer.IdFor("receiver", "IO24"));
+
+        Assert.Equal("razer:IO24", razer.IdFor("receiver", null));
+    }
+
+    [Fact]
+    public void ADevice_FirstReadWithoutASerial_IsSkipped_UntilItHasNoneAFewTimes()
+    {
+        var razer = new RazerDevices();
+        Assert.Null(razer.IdFor("receiver", null));
+        Assert.Null(razer.IdFor("receiver", null));
+
+        Assert.Equal("receiver", razer.IdFor("receiver", null));
+    }
 }

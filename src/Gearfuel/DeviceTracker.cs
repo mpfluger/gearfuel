@@ -102,7 +102,11 @@ sealed class DeviceTracker(Forecast forecast)
                     _devices.Remove(moved);
             }
             _devices[reading.Id] = (reading, TimeSpan.Zero, Remembered: false);
-            if (reading.FormerId is { } formerId) forecast.Adopt(formerId, reading.Id);
+            if (reading.FormerId is { } formerId && formerId != reading.Id)
+            {
+                forecast.Adopt(formerId, reading.Id);
+                _devices.Remove(formerId);
+            }
             forecast.Observe(reading.Id, reading.Level, reading.Charging, now, reading.Step);
             forecast.Describe(reading.Id, reading.Name, reading.Connection, reading.Approximate, now);
         }

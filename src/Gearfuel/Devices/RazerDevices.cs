@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Text;
 using Microsoft.Win32.SafeHandles;
 
@@ -18,6 +19,13 @@ sealed class RazerDevices : IBatterySource
     // Each model answers to one transaction id; these cover the known ones, newest models first.
     static readonly byte[] TransactionIds = [0x1F, 0x3F, 0xFF];
 
+    // A device's serial, by the connection it answered on, for when asking for it again goes unanswered.
+    readonly ConcurrentDictionary<string, string> _serials = [];
+    // Connections whose device answered without a serial, and how many times in a row.
+    readonly ConcurrentDictionary<string, int> _withoutSerial = [];
+    // Times in a row a device answers without a serial before it's taken to have none.
+    const int NoSerial = 3;
+
     public async Task<IReadOnlyList<BatteryReading>> ReadAsync(IReadOnlyList<HidDevice> hidDevices)
     {
         var readings = await EachDevice.ReadAsync(hidDevices.Where(d => d.VendorId == Razer && d.FeatureReportLength == ReportLength), async device =>
@@ -31,12 +39,36 @@ sealed class RazerDevices : IBatterySource
                 var charging = await QueryAsync(handle, transactionId, PowerClass, GetCharging, 2) is [_, 1, ..];
                 // A mouse charging over its cable shows up as a second device; the serial ties both to one.
                 var serial = Serial(await QueryAsync(handle, transactionId, InfoClass, GetSerial, SerialLength));
-                return [new BatteryReading(serial is null ? device.Path : $"razer:{serial}", device.ProductName, level * 100 / 255, charging) { Level = level * 100.0 / 255, Step = 100.0 / 255, Connection = device.Path }];
+                if (IdFor(device.Path, serial) is not { } id) return [];
+                return [new BatteryReading(id, device.ProductName, level * 100 / 255, charging)
+                {
+                    Level = level * 100.0 / 255,
+                    Step = 100.0 / 255,
+                    Connection = device.Path,
+                    FormerId = id == device.Path ? null : device.Path,
+                }];
             }
             return [];
         });
         // Some devices answer on more than one collection; the serial tells those apart from two of the same model.
         return readings.DistinctBy(r => r.Id).ToList();
+    }
+
+    /// <summary>
+    /// The id to read a device by: its serial, or the one its connection answered with before, when Synapse or another
+    /// app answered the request first; null to skip it this time rather than list it as a second device by its
+    /// connection; that only once it has answered without a serial a few times in a row, as a device without one does.
+    /// </summary>
+    internal string? IdFor(string path, string? serial)
+    {
+        if (serial is not null)
+        {
+            _serials[path] = serial;
+            _withoutSerial.TryRemove(path, out _);
+            return $"razer:{serial}";
+        }
+        if (_serials.TryGetValue(path, out var known)) return $"razer:{known}";
+        return _withoutSerial.AddOrUpdate(path, 1, (_, times) => times + 1) >= NoSerial ? path : null;
     }
 
     static async Task<byte[]?> QueryAsync(SafeFileHandle handle, byte transactionId, byte commandClass, byte command, byte argumentCount)

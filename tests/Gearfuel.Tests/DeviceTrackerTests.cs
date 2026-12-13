@@ -187,6 +187,25 @@ public class DeviceTrackerTests
     }
 
     [Fact]
+    public void StrayCopyOfADevice_UnderItsFormerId_IsDropped_OnceItAnswers()
+    {
+        var forecast = new Forecast(path: null);
+        new DeviceTracker(forecast).Update(
+        [
+            new("razer:IO24", "DeathAdder", 48, false) { Connection = "receiver" },
+            new("receiver", "DeathAdder", 48, false) { Connection = "receiver" }, // once read without its serial
+        ], Start, new HashSet<string> { "receiver" });
+
+        // Restarted: both are listed from the last run until the mouse answers.
+        var tracker = new DeviceTracker(forecast);
+        Assert.Equal(2, tracker.Update([], Start.AddMinutes(5), new HashSet<string> { "receiver" }).Count);
+        var devices = tracker.Update([new("razer:IO24", "DeathAdder", 47, false) { Connection = "receiver", FormerId = "receiver" }], Start.AddMinutes(6), new HashSet<string> { "receiver" });
+
+        Assert.Equal("razer:IO24", Assert.Single(devices).Id);
+        Assert.Single(forecast.Remembered());
+    }
+
+    [Fact]
     public void RememberedDevice_ThatAnswers_IsListedOnce_AsItIsNow()
     {
         var forecast = new Forecast(path: null);
