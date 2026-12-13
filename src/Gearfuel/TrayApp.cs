@@ -169,7 +169,7 @@ sealed class TrayApp : ApplicationContext
             {
                 Diagnostics.Note("Exit chosen");
                 ExitThread();
-            }, TrayMenu.ExitIcon),
+            }),
         ]);
         _menuOpen = false;
 

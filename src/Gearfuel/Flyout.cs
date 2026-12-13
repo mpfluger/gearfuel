@@ -26,12 +26,9 @@ sealed unsafe partial class Flyout : Form
 
     const TextFormatFlags Line = TextFormatFlags.SingleLine | TextFormatFlags.NoPrefix | TextFormatFlags.NoPadding;
 
-    // On Windows 10 the card is see-through, like Action Center: a layered window, each of whose pixels says how much
-    // shows through, over Windows' blur. On Windows 11 it's an ordinary window, which Windows rounds.
-    readonly bool _layered = !Style.Current.Rounded;
     IReadOnlyList<DeviceStatus> _devices = [];
     Tiles _layout = new(Size.Empty, 0, 0, 0, []);
-    // The card's image, as Windows takes it, made once each time it changes rather than for every frame.
+    // The card's image, as Windows takes it: each pixel says how much of the background behind shows through.
     nint _canvas;
     Size _canvasSize;
     Rectangle _target;
@@ -86,7 +83,8 @@ sealed unsafe partial class Flyout : Form
         FormBorderStyle = FormBorderStyle.None;
         ShowInTaskbar = false;
         StartPosition = FormStartPosition.Manual;
-        DoubleBuffered = true;
+        // Painted in one go from the card's image, so nothing paints a background first.
+        SetStyle(ControlStyles.Opaque | ControlStyles.AllPaintingInWmPaint | ControlStyles.UserPaint, true);
         Text = "Gearfuel";
     }
 
@@ -105,7 +103,10 @@ sealed unsafe partial class Flyout : Form
     protected override void OnHandleCreated(EventArgs e)
     {
         base.OnHandleCreated(e);
-        if (_layered) return;
+        // Windows' background shows through the card wherever its pixels let it.
+        var whole = new Margins { Left = -1, Right = -1, Top = -1, Bottom = -1 };
+        DwmExtendFrameIntoClientArea(Handle, ref whole);
+        if (!Style.Current.Rounded) return;
         const int cornerPreference = 33, round = 2;
         var preference = round;
         DwmSetWindowAttribute(Handle, cornerPreference, ref preference, sizeof(int));
@@ -115,9 +116,9 @@ sealed unsafe partial class Flyout : Form
     {
         get
         {
-            const int toolWindow = 0x80, topmost = 0x8, layered = 0x80000;
+            const int toolWindow = 0x80, topmost = 0x8;
             var createParams = base.CreateParams;
-            createParams.ExStyle |= toolWindow | topmost | (_layered ? layered : 0);
+            createParams.ExStyle |= toolWindow | topmost;
             return createParams;
         }
     }
@@ -156,25 +157,18 @@ sealed unsafe partial class Flyout : Form
         using (var fonts = new Fonts(Scale, style))
         {
             _layout = Arrange(devices, Scale, fonts.Measure);
-            if (_layered) Render(fonts, style);
+            Render(fonts, style);
         }
         var screen = Screen.FromPoint(icon);
         _target = Place(_layout.Size, icon, screen.Bounds, screen.WorkingArea, Scale(style.Gap100));
-        if (_layered)
-        {
-            Present(_target, Point.Empty, 255);
-        }
-        else
-        {
-            Bounds = _target;
-            Invalidate();
-        }
+        Bounds = _target;
+        Invalidate();
         if (Visible) return;
 
         // Windows animates the card as it opens and closes, as it does any window, and only while its animations are on.
         Show();
-        // Windows may show a see-through window's image from before it was hidden; given anew once it's showing.
-        if (_layered) Present(_target, Point.Empty, 255);
+        // Painted right away: until then, the card is all see-through.
+        Update();
         Activate();
         // Windows shows a hidden window where it last was in the stack of windows, which can be behind windows
         // activated since, topmost or not; so it's put on top each time.
@@ -223,30 +217,34 @@ sealed unsafe partial class Flyout : Form
         : workingArea.Right < screen.Right ? Edge.Right
         : Edge.Bottom;
 
-    // Windows 10's card is drawn once into an image whose pixels say how much shows through, then shown from it: the
-    // background lets Windows' blur through, and the boxes lighten it, as Action Center's do.
+    // Windows 11 has a background of its own for flyouts, see-through and blurred, from version 22H2.
+    static readonly bool SystemBackdrop = Environment.OSVersion.Version.Build >= 22621;
+
+    // The card is drawn into an image whose pixels say how much of Windows' blurred background shows through: all of it
+    // around the boxes, and a little through the boxes, as in Action Center and Windows 11's flyouts.
     void Render(Fonts fonts, Style style)
     {
         using var canvas = new Bitmap(_layout.Size.Width, _layout.Size.Height, PixelFormat.Format32bppArgb);
-        var seeThrough = Theme.Transparency;
+        // Windows 11's own background turns solid by itself while transparency effects are off; Windows 10's blur is
+        // turned off then, and the card drawn solid.
+        var seeThrough = SystemBackdrop || Theme.Transparency;
         using (var g = Graphics.FromImage(canvas))
-            // Nearly clear rather than clear: Windows sends clicks on clear pixels to the window below.
-            g.Clear(seeThrough ? Color.FromArgb(1, 0, 0, 0) : Theme.Card);
+            g.Clear(seeThrough ? Color.Transparent : Theme.Card);
         var i = 0;
         foreach (var tile in Boxes(_layout, _devices.Count, Scale))
         {
             var device = i < _devices.Count ? _devices[i++] : null;
             if (!seeThrough)
             {
-                using var box = DrawBox(device, tile.Size, Theme.Tile, fonts, style, System.Drawing.Text.TextRenderingHint.ClearTypeGridFit);
+                using var box = DrawBox(device, tile.Size, Theme.Card, Theme.Tile, fonts, style, System.Drawing.Text.TextRenderingHint.ClearTypeGridFit);
                 using var g = Graphics.FromImage(canvas);
                 g.DrawImageUnscaled(box, tile.Location);
                 continue;
             }
             // A box that shows through can't be drawn as such with smoothed text; drawn over black and over white
             // instead, how much the two differ says how much of each pixel shows through.
-            using var overBlack = DrawBox(device, tile.Size, Theme.Over(Theme.TileOverlay, Color.Black), fonts, style, System.Drawing.Text.TextRenderingHint.AntiAliasGridFit);
-            using var overWhite = DrawBox(device, tile.Size, Theme.Over(Theme.TileOverlay, Color.White), fonts, style, System.Drawing.Text.TextRenderingHint.AntiAliasGridFit);
+            using var overBlack = DrawBox(device, tile.Size, Color.Black, Theme.Over(Theme.TileOverlay, Color.Black), fonts, style, System.Drawing.Text.TextRenderingHint.AntiAliasGridFit);
+            using var overWhite = DrawBox(device, tile.Size, Color.White, Theme.Over(Theme.TileOverlay, Color.White), fonts, style, System.Drawing.Text.TextRenderingHint.AntiAliasGridFit);
             Combine(canvas, tile.Location, overBlack, overWhite);
         }
         if (_canvas != 0) DeleteObject(_canvas);
@@ -256,13 +254,13 @@ sealed unsafe partial class Flyout : Form
         Backdrop(seeThrough);
     }
 
-    // A device's box drawn on a solid image of the given color.
-    Bitmap DrawBox(DeviceStatus? device, Size size, Color color, Fonts fonts, Style style, System.Drawing.Text.TextRenderingHint text)
+    // A device's box, drawn on an image of what's behind it: outside its rounded corners, that shows.
+    Bitmap DrawBox(DeviceStatus? device, Size size, Color behind, Color color, Fonts fonts, Style style, System.Drawing.Text.TextRenderingHint text)
     {
         var box = new Bitmap(size.Width, size.Height, PixelFormat.Format24bppRgb);
         using var g = Graphics.FromImage(box);
         g.TextRenderingHint = text;
-        g.Clear(color);
+        g.Clear(behind);
         DrawBox(g, device, new Rectangle(Point.Empty, size), _layout, fonts, Scale, style with { Box = color });
         return box;
     }
@@ -287,9 +285,8 @@ sealed unsafe partial class Flyout : Form
                 for (var x = 0; x < size.Width; x++, k += 3, w += 3, t += 4)
                 {
                     var shows = (w[0] - k[0] + w[1] - k[1] + w[2] - k[2]) / 3;
-                    // Never quite clear, so clicks there still reach the card.
-                    var alpha = Math.Clamp(255 - shows, 1, 255);
-                    for (var c = 0; c < 3; c++) t[c] = (byte)Math.Min(255, k[c] * 255 / alpha);
+                    var alpha = Math.Clamp(255 - shows, 0, 255);
+                    for (var c = 0; c < 3; c++) t[c] = alpha == 0 ? (byte)0 : (byte)Math.Min(255, k[c] * 255 / alpha);
                     t[3] = (byte)alpha;
                 }
             }
@@ -302,9 +299,20 @@ sealed unsafe partial class Flyout : Form
         }
     }
 
-    // Windows 10's blur behind the window, tinted like Action Center; acrylic from version 1803, a plain blur before.
+    // Windows' blurred background behind the card, light or dark with the taskbar: Windows 11's own for flyouts, or on
+    // Windows 10 Action Center's, through an undocumented call that's the only way there; acrylic from version 1803, a
+    // plain blur before.
     void Backdrop(bool seeThrough)
     {
+        const int immersiveDarkMode = 20, systemBackdropType = 38, transientWindow = 3;
+        var dark = Theme.IsLight ? 0 : 1;
+        DwmSetWindowAttribute(Handle, immersiveDarkMode, ref dark, sizeof(int));
+        if (SystemBackdrop)
+        {
+            var type = transientWindow;
+            DwmSetWindowAttribute(Handle, systemBackdropType, ref type, sizeof(int));
+            return;
+        }
         const int accentPolicy = 19, blur = 3, acrylic = 4, none = 0;
         var tint = Theme.Card;
         var accent = new AccentPolicy
@@ -313,48 +321,33 @@ sealed unsafe partial class Flyout : Form
             // Alpha, blue, green, red: Action Center's tint, mostly covering what's behind.
             Color = 0xDFu << 24 | (uint)tint.B << 16 | (uint)tint.G << 8 | tint.R,
         };
-        unsafe
-        {
-            var data = new CompositionAttribute { Attribute = accentPolicy, Data = (nint)(&accent), Size = sizeof(AccentPolicy) };
-            SetWindowCompositionAttribute(Handle, ref data);
-        }
+        var data = new CompositionAttribute { Attribute = accentPolicy, Data = (nint)(&accent), Size = sizeof(AccentPolicy) };
+        SetWindowCompositionAttribute(Handle, ref data);
     }
 
-    // Shows part of the card's image at a given place on screen, at a given opacity.
-    void Present(Rectangle window, Point source, byte alpha)
+    // Nothing to paint first: the image covers the whole card.
+    protected override void OnPaintBackground(PaintEventArgs e)
     {
-        if (_canvas == 0 || window.Width > _canvasSize.Width || window.Height > _canvasSize.Height) return;
-        var screen = GetDC(0);
-        var memory = CreateCompatibleDC(screen);
+    }
+
+    // Copied as is, with how much shows through each pixel, which drawing on the window otherwise loses.
+    protected override void OnPaint(PaintEventArgs e)
+    {
+        if (_canvas == 0) return;
+        var window = e.Graphics.GetHdc();
+        var memory = CreateCompatibleDC(window);
         var previous = SelectObject(memory, _canvas);
         try
         {
-            var size = new NativeSize { Width = window.Width, Height = window.Height };
-            var to = new NativePoint { X = window.X, Y = window.Y };
-            var from = new NativePoint { X = source.X, Y = source.Y };
-            const byte sourceAlpha = 1;
-            var blend = new BlendFunction { SourceConstantAlpha = alpha, AlphaFormat = sourceAlpha };
-            const int perPixelAlpha = 2;
-            UpdateLayeredWindow(Handle, screen, ref to, ref size, memory, ref from, 0, ref blend, perPixelAlpha);
+            const int sourceCopy = 0xCC0020;
+            BitBlt(window, 0, 0, _canvasSize.Width, _canvasSize.Height, memory, 0, 0, sourceCopy);
         }
         finally
         {
             SelectObject(memory, previous);
             DeleteDC(memory);
-            ReleaseDC(0, screen);
+            e.Graphics.ReleaseHdc(window);
         }
-    }
-
-    protected override void OnPaintBackground(PaintEventArgs e)
-    {
-        if (!_layered) base.OnPaintBackground(e);
-    }
-
-    protected override void OnPaint(PaintEventArgs e)
-    {
-        if (_layered) return;
-        using var fonts = new Fonts(Scale, Style.Current);
-        DrawCard(e.Graphics, ClientSize, _devices, _layout, fonts, Scale, Style.Current);
     }
 
     /// <summary>Where each device's box is on the card; with none, the one box that says so.</summary>
@@ -611,36 +604,21 @@ sealed unsafe partial class Flyout : Form
     }
 
     [StructLayout(LayoutKind.Sequential)]
-    struct NativePoint
+    struct Margins
     {
-        public int X, Y;
-    }
-
-    [StructLayout(LayoutKind.Sequential)]
-    struct NativeSize
-    {
-        public int Width, Height;
-    }
-
-    [StructLayout(LayoutKind.Sequential)]
-    struct BlendFunction
-    {
-        public byte BlendOp, BlendFlags, SourceConstantAlpha, AlphaFormat;
+        public int Left, Right, Top, Bottom;
     }
 
     [LibraryImport("user32.dll")]
     [return: MarshalAs(UnmanagedType.Bool)]
     private static partial bool SetWindowCompositionAttribute(nint window, ref CompositionAttribute data);
 
-    [LibraryImport("user32.dll")]
+    [LibraryImport("dwmapi.dll")]
+    private static partial int DwmExtendFrameIntoClientArea(nint window, ref Margins margins);
+
+    [LibraryImport("gdi32.dll")]
     [return: MarshalAs(UnmanagedType.Bool)]
-    private static partial bool UpdateLayeredWindow(nint window, nint screen, ref NativePoint position, ref NativeSize size, nint source, ref NativePoint sourcePosition, int key, ref BlendFunction blend, int flags);
-
-    [LibraryImport("user32.dll")]
-    private static partial nint GetDC(nint window);
-
-    [LibraryImport("user32.dll")]
-    private static partial int ReleaseDC(nint window, nint dc);
+    private static partial bool BitBlt(nint target, int x, int y, int width, int height, nint source, int sourceX, int sourceY, int operation);
 
     [LibraryImport("gdi32.dll")]
     private static partial nint CreateCompatibleDC(nint dc);
