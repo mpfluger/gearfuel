@@ -77,6 +77,28 @@ static partial class Program
             var bar = screen.Bounds.Bottom - (screen.Bounds.Bottom - screen.WorkingArea.Bottom) / 2;
             Reference(new Point(screen.Bounds.Left + 120, bar), 60, Path.Combine(folder, $"windows-taskbar-menu-{theme}.png"));
             Reference(new Point(screen.Bounds.Right - 128, bar), -60, Path.Combine(folder, $"windows-sound-menu-{theme}.png"));
+
+            // A classic menu Windows draws itself, as Gearfuel's is: a window's system menu, opened with Alt+Space.
+            using var window = new Form { Text = "Classic menu", StartPosition = FormStartPosition.Manual, Bounds = new Rectangle(80, 80, 420, 300) };
+            PressAlt();
+            window.Show();
+            window.Activate();
+            Wait(800);
+            // The menu holds this thread while it's open, so a timer takes the screenshot, then closes it.
+            using var shot = new System.Windows.Forms.Timer { Interval = 1000 };
+            shot.Tick += (_, _) =>
+            {
+                shot.Stop();
+                Capture(Rectangle.Intersect(new Rectangle(60, 60, 460, 420), screen.Bounds), Path.Combine(folder, $"windows-classic-menu-{theme}.png"));
+                EndMenu();
+            };
+            shot.Start();
+            keybd_event(0x12, 0, 0, 0); // Alt
+            Press(0x20); // Space
+            keybd_event(0x12, 0, 0x2, 0);
+            Wait(2000);
+            shot.Stop();
+            window.Close();
         }
 
         // The menu waits for a choice; a timer selects its first item, takes the screenshot, then closes it.
