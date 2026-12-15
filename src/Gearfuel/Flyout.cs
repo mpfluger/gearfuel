@@ -481,11 +481,13 @@ sealed unsafe partial class Flyout : Form
         for (var i = 0; i < cells.Length; i++)
         {
             if (cells[i] is not { } cell) continue;
-            // The ring says a device is low; red says why: its level, its time remaining, or both.
+            // The ring says a device is low; red or orange says why: its level, its time remaining, or both.
             var valueColor = i switch
             {
+                0 when device.NearlyEmptyLevel => Theme.For(Tone.NearlyEmpty),
                 0 when device.LowLevel => Theme.For(Tone.Low),
                 1 when device.Charging => Theme.For(Tone.Charging),
+                1 when device.NearlyEmptyTime => Theme.For(Tone.NearlyEmpty),
                 1 when device.LowTime => Theme.For(Tone.Low),
                 _ => color,
             };

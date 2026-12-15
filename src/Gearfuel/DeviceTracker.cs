@@ -10,15 +10,26 @@ sealed record DeviceStatus(string Id, string Name, int Percent, bool Charging, T
     // A pace learned mostly mid-charge overstates what's left near empty, where many devices' levels fall faster; and
     // devices that report only a few levels report "low" as 20%.
     const int LowPercent = 20;
+    // Windows' own low battery warning, and half an hour of play left for a controller.
+    const int NearlyEmptyPercent = 10;
     // Less than a session of use, e.g. an evening's play.
     static readonly TimeSpan Session = TimeSpan.FromHours(2);
+    // Enough to finish a match.
+    static readonly TimeSpan LastMinutes = TimeSpan.FromMinutes(30);
     // Devices that stop answering are often just asleep, so their last level stays as is for a while.
     internal static readonly TimeSpan UnreachableAfter = TimeSpan.FromMinutes(15);
 
     public bool Unreachable => SinceSeen > UnreachableAfter;
 
-    /// <summary>Nearly empty, or known to last less than a session of use.</summary>
+    /// <summary>Running low (orange): at 20% or less, or known to last less than a session of use.</summary>
     public bool Low => LowLevel || LowTime;
+
+    /// <summary>Nearly empty (red): at 10% or less, or known to last less than half an hour of use.</summary>
+    public bool NearlyEmpty => NearlyEmptyLevel || NearlyEmptyTime;
+
+    public bool NearlyEmptyLevel => LowLevel && Percent <= NearlyEmptyPercent;
+
+    public bool NearlyEmptyTime => LowTime && TimeLeft!.Value.Duration < LastMinutes;
 
     /// <summary>At 20% or less, while not charging.</summary>
     public bool LowLevel => !Charging && NoLevel is null && Percent <= LowPercent;
@@ -26,7 +37,7 @@ sealed record DeviceStatus(string Id, string Name, int Percent, bool Charging, T
     /// <summary>Known to last less than a session of use. A floor doesn't count: the device may last much longer.</summary>
     public bool LowTime => !Charging && TimeLeft is { AtLeast: false } left && left.Duration < Session;
 
-    public Tone Tone => NoLevel is not null ? Tone.Unreachable : Charging ? Tone.Charging : Low ? Tone.Low : Unreachable ? Tone.Unreachable : Tone.Normal;
+    public Tone Tone => NoLevel is not null ? Tone.Unreachable : Charging ? Tone.Charging : NearlyEmpty ? Tone.NearlyEmpty : Low ? Tone.Low : Unreachable ? Tone.Unreachable : Tone.Normal;
 
     /// <summary>The percentage is only roughly known: the device reports a few steps, or a voltage.</summary>
     public bool Approximate { get; init; }
@@ -125,9 +136,10 @@ sealed class DeviceTracker(Forecast forecast)
                 NoLevel = d.Reading.NoLevel,
                 AtYourPace = d.Left is { } left && !d.Reading.Charging ? forecast.AtYourPace(d.Reading.Id, left, now) : null,
             })
-            // Devices that need charging (red), then the rest, then charging ones. Within each, the lowest level first,
-            // as that's what the rings show: hours of use left would put a full controller ahead of a mouse at 20%.
-            .OrderBy(d => d.NoLevel is not null ? 3 : d.Charging ? 2 : d.Low ? 0 : 1)
+            // Devices nearly empty (red), then running low (orange), then the rest, then charging ones. Within each, the
+            // lowest level first, as that's what the rings show: hours of use left would put a full controller ahead of
+            // a mouse at 20%.
+            .OrderBy(d => d.NoLevel is not null ? 4 : d.Charging ? 3 : d.NearlyEmpty ? 0 : d.Low ? 1 : 2)
             .ThenBy(d => d.Percent)
             .ToList();
     }

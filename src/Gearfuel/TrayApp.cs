@@ -19,7 +19,13 @@ sealed class TrayApp : ApplicationContext
     readonly Flyout _card = new();
     readonly DeviceWatcher _deviceWatcher = new();
     readonly TrayMenu _menu = new();
-    readonly ChargeReminders _reminders = new();
+    ChargeReminders _reminders = new();
+
+    /// <summary>Restarted after an update: devices that are low were reminded about before it.</summary>
+    public bool Updated
+    {
+        init { if (value) _reminders = new() { QuietUntil = DateTimeOffset.Now.AddMinutes(5) }; }
+    }
     readonly EventWaitHandle _openCard = new(false, EventResetMode.AutoReset, OpenCardEvent);
     readonly RegisteredWaitHandle _openCardWait;
     Settings _settings = Settings.Load(Settings.DefaultPath);
@@ -114,9 +120,8 @@ sealed class TrayApp : ApplicationContext
             _listed = listed;
             UpdateIcon();
             if (_card.IsOpen) _card.ShowNear(IconCenter, _devices);
-            // Shown as notifications, which wait while Focus Assist is on, e.g. during a full-screen game.
             foreach (var reminder in _reminders.Update(_devices, _lastRefresh))
-                if (_settings.ChargeReminders) _trayIcon.ShowNotification(reminder.Title, reminder.Text);
+                if (_settings.ChargeReminders) Remind(reminder);
         }
         catch (Exception e)
         {
@@ -232,7 +237,7 @@ sealed class TrayApp : ApplicationContext
             new($"Gearfuel {AppInfo.Version}", () => Process.Start(new ProcessStartInfo(AppInfo.RepositoryUrl) { UseShellExecute = true })),
             new("Copy diagnostics", CopyDiagnostics),
             TrayMenuItem.Separator,
-            new("Ring color", Submenu: [.. Enum.GetValues<RingColor>().Select(color => new TrayMenuItem(Name(color), () => SetRingColor(color), Checked: color == Theme.RingColor))]),
+            new("Ring color", Submenu: [.. Enum.GetValues<RingColor>().Where(color => color != RingColor.Yellow).Select(color => new TrayMenuItem(Name(color), () => SetRingColor(color), Checked: color == Theme.RingColor))]),
             new("Charge reminders", () => Save(_settings with { ChargeReminders = !_settings.ChargeReminders }), Checked: _settings.ChargeReminders),
             new("Start with Windows", () => StartWithWindows.Enabled = !StartWithWindows.Enabled, Checked: StartWithWindows.Enabled),
             TrayMenuItem.Separator,
@@ -250,6 +255,19 @@ sealed class TrayApp : ApplicationContext
             RingColor.Accent => "Windows accent color",
             _ => color.ToString(),
         };
+    }
+
+    /// <summary>
+    /// Nearly empty: a reminder that stays until dismissed or snoozed; but in a full-screen game, whose mouse can't
+    /// reach its buttons, a banner that goes by itself, with the reminder's sound. Otherwise a banner. Banners wait
+    /// while Do Not Disturb is on; reminders show unless they're turned off in its settings.
+    /// </summary>
+    void Remind(Reminder reminder)
+    {
+        var xml = reminder.Urgent && !FullScreen.Running
+            ? Toasts.Reminder(reminder.Title, reminder.Text)
+            : Toasts.Banner(reminder.Title, reminder.Text, reminderSound: reminder.Urgent);
+        if (!Toasts.Show(xml)) _trayIcon.ShowNotification(reminder.Title, reminder.Text);
     }
 
     void CopyDiagnostics()

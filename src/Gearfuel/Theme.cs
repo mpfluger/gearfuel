@@ -2,7 +2,7 @@ using Microsoft.Win32;
 
 namespace Gearfuel;
 
-enum Tone { Normal, Charging, Low, Unreachable }
+enum Tone { Normal, Charging, Low, NearlyEmpty, Unreachable }
 
 /// <summary>Colors that match the taskbar's light or dark theme, read fresh on each use.</summary>
 static class Theme
@@ -16,8 +16,11 @@ static class Theme
     {
         (Tone.Charging, true) => Color.FromArgb(0x10, 0x7C, 0x10),
         (Tone.Charging, false) => Color.FromArgb(0x6C, 0xCB, 0x5F),
-        (Tone.Low, true) => Color.FromArgb(0xC4, 0x2B, 0x1C),
-        (Tone.Low, false) => Color.FromArgb(0xFF, 0x6B, 0x6B),
+        // Windows' own red for critical; orange in between, with red a little deeper on dark to stay apart from it.
+        (Tone.Low, true) => Color.FromArgb(0xB8, 0x55, 0x00),
+        (Tone.Low, false) => Color.FromArgb(0xFF, 0xA0, 0x3C),
+        (Tone.NearlyEmpty, true) => Color.FromArgb(0xC4, 0x2B, 0x1C),
+        (Tone.NearlyEmpty, false) => Color.FromArgb(0xFF, 0x5A, 0x50),
         (Tone.Unreachable, _) => Color.Gray,
         _ => RingColor switch
         {
@@ -25,7 +28,6 @@ static class Theme
             RingColor.Blue => IsLight ? Color.FromArgb(0x00, 0x5F, 0xB8) : Color.FromArgb(0x60, 0xCD, 0xFF),
             RingColor.Purple => IsLight ? Color.FromArgb(0x6B, 0x3F, 0xC4) : Color.FromArgb(0xC4, 0xA3, 0xFF),
             RingColor.Pink => IsLight ? Color.FromArgb(0xB4, 0x00, 0x9E) : Color.FromArgb(0xFF, 0x8A, 0xD8),
-            RingColor.Yellow => IsLight ? Color.FromArgb(0x8A, 0x64, 0x00) : Color.FromArgb(0xFF, 0xD5, 0x4A),
             _ => Text,
         },
     };
@@ -40,9 +42,12 @@ static class Theme
         return StandsApart(Shade(3)) ? Shade(IsLight ? 4 : 1) : null;
     }
 
-    /// <summary>Whether a color can't be mistaken for low (red), charging (green) or unreachable (gray).</summary>
+    /// <summary>
+    /// Whether a color can't be mistaken for nearly empty (red), running low (orange, or yellow, Windows' own color for
+    /// a warning on dark), charging (green) or unreachable (gray): blue to pink.
+    /// </summary>
     internal static bool StandsApart(Color color) =>
-        color.GetSaturation() >= 0.25f && color.GetHue() is >= 40 and < 330 and not (>= 70 and <= 175);
+        color.GetSaturation() >= 0.25f && color.GetHue() is > 175 and < 330;
 
     /// <summary>
     /// Windows' high contrast mode: the card and menu take every color from its theme, nothing is see-through, and boxes

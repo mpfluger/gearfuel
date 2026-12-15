@@ -3,6 +3,7 @@ using System.Text.Json.Serialization;
 
 namespace Gearfuel;
 
+// Yellow is no longer offered, as it reads as running low; kept so a saved choice of it loads, as the default.
 enum RingColor { Automatic, Accent, Blue, Purple, Pink, Yellow }
 
 /// <summary>
