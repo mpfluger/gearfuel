@@ -32,6 +32,8 @@ sealed class TrayApp : ApplicationContext
     readonly System.Windows.Forms.Timer _pollTimer = new() { Interval = (int)PollInterval.TotalMilliseconds };
     // A device that just arrived may not answer yet; a second look a little later catches it.
     readonly System.Windows.Forms.Timer _followUpTimer = new() { Interval = 3000 };
+    readonly System.Windows.Forms.Timer _comebackTimer = new() { Interval = 1000 };
+    readonly Comeback _comeback = new();
     IReadOnlyList<DeviceStatus> _devices = [];
 
     /// <summary>
@@ -95,6 +97,17 @@ sealed class TrayApp : ApplicationContext
             _ = RefreshAsync();
         };
         _pollTimer.Start();
+
+        // A mouse waking behind its receiver sends Windows no signal; you coming back to it is the sign instead.
+        _comebackTimer.Tick += async (_, _) =>
+        {
+            if (_comeback.Check(InputPause.SinceInput()) is not { } wait) return;
+            await Task.Delay(wait);
+            _ = RefreshAsync();
+            _followUpTimer.Stop();
+            _followUpTimer.Start();
+        };
+        _comebackTimer.Start();
         _ = RefreshAsync();
     }
 
@@ -354,6 +367,7 @@ sealed class TrayApp : ApplicationContext
             _deviceWatcher.Dispose();
             _menu.Dispose();
             _pollTimer.Dispose();
+            _comebackTimer.Dispose();
             _followUpTimer.Dispose();
             _card.Dispose();
             var icon = _trayIcon.Icon;

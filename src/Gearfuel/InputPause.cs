@@ -25,7 +25,7 @@ static partial class InputPause
             await Task.Delay(wait);
     }
 
-    static TimeSpan SinceInput()
+    internal static TimeSpan SinceInput()
     {
         var info = new LastInputInfo { Size = (uint)Marshal.SizeOf<LastInputInfo>() };
         return GetLastInputInfo(ref info) ? TimeSpan.FromMilliseconds(unchecked((uint)Environment.TickCount - info.Time)) : Quiet;
