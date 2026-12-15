@@ -1,5 +1,6 @@
 using System.Runtime.InteropServices;
 using System.Security;
+using System.Text.RegularExpressions;
 
 namespace Gearfuel;
 
@@ -41,9 +42,14 @@ static unsafe partial class Toasts
 
     static string Escape(string text) => SecurityElement.Escape(text);
 
+    [GeneratedRegex(@">\s+<")]
+    private static partial Regex Whitespace();
+
     /// <summary>Shows a notification; false if Windows wouldn't, e.g. with no shortcut carrying Gearfuel's app ID.</summary>
     public static bool Show(string xml)
     {
+        // Spacing between elements: a reminder with it, Windows keeps but never shows.
+        xml = Whitespace().Replace(xml.Trim(), "><");
         nint manager = 0, notifier = 0, document = 0, documentIo = 0, xmlDocument = 0, factory = 0, toast = 0;
         try
         {
