@@ -125,11 +125,10 @@ sealed class DeviceTracker(Forecast forecast)
                 NoLevel = d.Reading.NoLevel,
                 AtYourPace = d.Left is { } left && !d.Reading.Charging ? forecast.AtYourPace(d.Reading.Id, left, now) : null,
             })
-            // Devices that need charging, then the rest, then charging ones. Within each, the one that runs out soonest
-            // first: by hours of use left where known, otherwise by level.
+            // Devices that need charging (red), then the rest, then charging ones. Within each, the lowest level first,
+            // as that's what the rings show: hours of use left would put a full controller ahead of a mouse at 20%.
             .OrderBy(d => d.NoLevel is not null ? 3 : d.Charging ? 2 : d.Low ? 0 : 1)
-            .ThenBy(d => d.HoursLeft is null)
-            .ThenBy(d => d.HoursLeft ?? d.Percent)
+            .ThenBy(d => d.Percent)
             .ToList();
     }
 

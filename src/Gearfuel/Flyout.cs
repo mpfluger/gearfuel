@@ -12,7 +12,7 @@ sealed unsafe partial class Flyout : Form
 {
     // Layout in pixels at 100% scaling. Each box: the device's ring, its name beside it, and below the name a column
     // for each of its battery, time remaining and days until empty.
-    const int Outer100 = 12, TileGap100 = 8, TilePadding100 = 14;
+    const int Outer100 = 12, TileGap100 = 4, TilePadding100 = 16;
     const int Ring100 = 52, RingGap100 = 14, ColumnGap100 = 16, ValueGap100 = 7;
     // The text beside the ring is at least this wide, so the columns spread out, and names longer than the widest are
     // cut short.

@@ -79,14 +79,14 @@ public class DeviceTrackerTests
     }
 
     [Fact]
-    public void TheDeviceWithLeastUseLeftComesFirst_NotTheLowestLevel()
+    public void TheLowestLevelComesFirst_NotTheDeviceWithLeastUseLeft()
     {
         // Two hours of use: the mouse loses 5 points an hour, the keyboard 1.
         IReadOnlyList<DeviceStatus> devices = [];
         for (var minute = 0; minute <= 120; minute++)
             devices = _tracker.Update([Reading("keys", 32 - 2 * minute / 120), Reading("mouse", 70 - 10 * minute / 120)], Start.AddMinutes(minute));
 
-        Assert.Equal(["mouse", "keys"], devices.Select(d => d.Name)); // 12 hours of use left at 60%, before 30 at 30%
+        Assert.Equal(["keys", "mouse"], devices.Select(d => d.Name)); // 30 hours of use left at 30%, before 12 at 60%
     }
 
     [Fact]

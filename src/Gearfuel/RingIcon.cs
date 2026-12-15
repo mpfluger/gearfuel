@@ -6,7 +6,7 @@ namespace Gearfuel;
 readonly record struct Ring(float Level, Tone Tone);
 
 /// <summary>
-/// Draws up to two battery rings: the most urgent device outside, the next inside. Two is what
+/// Draws up to two battery rings: the first device in the card outside, the next inside. Two is what
 /// stays legible at the smallest tray icon size, 16 px.
 /// </summary>
 static class RingIcon

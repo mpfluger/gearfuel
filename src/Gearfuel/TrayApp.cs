@@ -167,7 +167,7 @@ sealed class TrayApp : ApplicationContext
 
     /// <summary>
     /// The icon's tooltip, as Windows' own battery and volume icons show their state on hover: every device as on the
-    /// card, most urgent first, e.g. "DualShock 4: 25%, 58m", as many as fit, then how many more there are.
+    /// card, in its order, e.g. "DualShock 4: 25%, 58m", as many as fit, then how many more there are.
     /// </summary>
     internal static string Tooltip(IReadOnlyList<DeviceStatus> devices)
     {
