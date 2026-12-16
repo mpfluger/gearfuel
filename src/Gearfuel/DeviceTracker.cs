@@ -58,8 +58,8 @@ sealed record DeviceStatus(string Id, string Name, int Percent, bool Charging, T
     public double? HoursLeft => this is { Charging: false, TimeLeft: { } left } ? left.Duration.TotalHours : null;
 }
 
-/// <summary>Keeps the last known state of recently seen devices, most urgent first.</summary>
-sealed class DeviceTracker(Forecast forecast)
+/// <summary>Keeps the last known state of recently seen devices, most urgent first, and their history in a log.</summary>
+sealed class DeviceTracker(Forecast forecast, BatteryLog? log = null)
 {
     // Devices that stop answering are usually just asleep, so they stay, shown as unreachable, while their connection
     // (e.g. a receiver) is there, and go away as soon as it's gone. Those whose connection can't be seen go away after
@@ -82,6 +82,7 @@ sealed class DeviceTracker(Forecast forecast)
     public IReadOnlyList<DeviceStatus> Update(IReadOnlyList<BatteryReading> readings, DateTimeOffset now, IReadOnlySet<string>? connections = null)
     {
         forecast.Watch(now);
+        log?.Watch(now);
         if (_lastUpdate is null) Remember(now, connections);
         var elapsed = now - (_lastUpdate ?? now);
         _lastUpdate = now;
@@ -116,9 +117,11 @@ sealed class DeviceTracker(Forecast forecast)
             if (reading.FormerId is { } formerId && formerId != reading.Id)
             {
                 forecast.Adopt(formerId, reading.Id);
+                log?.Adopt(formerId, reading.Id);
                 _devices.Remove(formerId);
             }
             forecast.Observe(reading.Id, reading.Level, reading.Charging, now, reading.Step);
+            log?.Observe(reading.Id, reading.Level, reading.Charging, now, reading.Step);
             forecast.Describe(reading.Id, reading.Name, reading.Connection, reading.Approximate, now);
         }
         foreach (var id in _devices.Where(d => d.Value.Reading.Connection is null && d.Value.Unanswered > ForgetAfter || IsGone(d.Value.Reading)).Select(d => d.Key).ToList())

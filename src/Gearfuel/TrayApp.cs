@@ -14,6 +14,7 @@ sealed class TrayApp : ApplicationContext
 
     readonly IBatterySource[] _sources;
     readonly Forecast _forecast = new(Forecast.DefaultPath);
+    readonly BatteryLog _log = new(BatteryLog.DefaultFolder);
     readonly DeviceTracker _tracker;
     readonly TrayIcon _trayIcon = new(RingIcon.Render([]));
     readonly Flyout _card = new();
@@ -51,7 +52,8 @@ sealed class TrayApp : ApplicationContext
     public TrayApp(params IBatterySource[] sources)
     {
         _sources = sources;
-        _tracker = new(_forecast);
+        _tracker = new(_forecast, _log);
+        _card.Timelines = _log.Timeline;
         Theme.RingColor = _settings.RingColor;
 
         // Shown once the first readings are in, rather than flashing empty rings first.
@@ -223,6 +225,7 @@ sealed class TrayApp : ApplicationContext
     {
         Diagnostics.Note($"Windows is ending the session ({e.Reason})");
         _forecast.Save();
+        _log.Flush();
     }
 
     void OnSessionSwitch(object? sender, SessionSwitchEventArgs e)
@@ -360,6 +363,7 @@ sealed class TrayApp : ApplicationContext
             SystemEvents.SessionSwitch -= OnSessionSwitch;
             SystemEvents.SessionEnding -= OnSessionEnding;
             _forecast.Save();
+            _log.Flush();
             SystemEvents.UserPreferenceChanged -= OnAppearanceChanged;
             SystemEvents.DisplaySettingsChanged -= OnAppearanceChanged;
             _openCardWait.Unregister(null);

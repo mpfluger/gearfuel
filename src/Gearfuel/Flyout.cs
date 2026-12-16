@@ -18,6 +18,10 @@ sealed unsafe partial class Flyout : Form
     // cut short.
     const int MinText100 = 236, MaxText100 = 320;
     const int LabelSize100 = 12;
+    // A chevron at the end of each tile with a history, as on Windows' own boxes that open; the chart under the ring when
+    // open: its plot, then the days below.
+    const int Chevron100 = 12, ChevronGap100 = 12;
+    const int ChartGap100 = 16, Plot100 = 72, AxisGap100 = 6, AxisLabelsGap100 = 8;
     internal const string NoDevices = "No devices with a battery found";
     // After the name of a device that hasn't answered for a while, shown with its last reading.
     const string Asleep = " · Asleep";
@@ -27,14 +31,37 @@ sealed unsafe partial class Flyout : Form
     const TextFormatFlags Line = TextFormatFlags.SingleLine | TextFormatFlags.NoPrefix | TextFormatFlags.NoPadding;
 
     IReadOnlyList<DeviceStatus> _devices = [];
+    Timeline?[] _timelines = [];
     Tiles _layout = new(Size.Empty, 0, 0, 0, []);
     // The card's image, as Windows takes it: each pixel says how much of the background behind shows through.
     nint _canvas;
     Size _canvasSize;
     Rectangle _target;
+    Point _icon;
+    DateTimeOffset _now;
+    // The open tile and the one with the keyboard's focus, by device, as the order can change while the card is open.
+    string? _expanded, _focused;
+    int _hovered = -1;
+    // Focus shows once the keyboard is used, as in Windows, not after a click.
+    bool _keyboard;
+    Rectangle _plot;
+    Reading? _pointed;
+    readonly ToolTip _tooltip = new();
+
+    /// <summary>Each device's battery history, for its chart.</summary>
+    [System.ComponentModel.DesignerSerializationVisibility(System.ComponentModel.DesignerSerializationVisibility.Hidden)]
+    public Func<string, Timeline?> Timelines { get; set; } = _ => null;
 
     /// <summary>The card's size and where each column starts beside the ring, in pixels for the card's monitor.</summary>
-    internal sealed record Tiles(Size Size, int TileWidth, int TileHeight, int TextWidth, int[] ColumnX);
+    /// <param name="Expanded">The tile showing its chart, which makes it taller by <paramref name="ChartHeight"/>; -1 for none.</param>
+    /// <param name="Chevron">Room for the chevron at the end of each tile; 0 when no device has a history.</param>
+    internal sealed record Tiles(Size Size, int TileWidth, int TileHeight, int TextWidth, int[] ColumnX, int Expanded = -1, int ChartHeight = 0, int Chevron = 0);
+
+    /// <summary>How a tile shows: under the pointer, with the keyboard's focus, and with its chart, if open.</summary>
+    internal sealed record TileState(bool Hovered = false, bool Focused = false, bool Expandable = false, Chart? Chart = null);
+
+    /// <summary>A device's chart: its history until now, and the reading under the pointer.</summary>
+    internal sealed record Chart(Timeline Timeline, DateTimeOffset Now, Reading? Pointed = null);
 
     /// <summary>What a box's text is drawn in.</summary>
     internal enum Kind { Name, Value, Label }
@@ -97,6 +124,7 @@ sealed unsafe partial class Flyout : Form
     protected override void Dispose(bool disposing)
     {
         if (_canvas != 0) DeleteObject(_canvas);
+        if (disposing) _tooltip.Dispose();
         base.Dispose(disposing);
     }
 
@@ -150,19 +178,19 @@ sealed unsafe partial class Flyout : Form
     /// <param name="icon">The icon's center.</param>
     public void ShowNear(Point icon, IReadOnlyList<DeviceStatus> devices)
     {
+        // Each time it opens, it opens as it was at first: every tile closed.
+        if (!Visible)
+        {
+            _expanded = _focused = null;
+            _hovered = -1;
+            _keyboard = false;
+            _pointed = null;
+        }
+        _icon = icon;
         _devices = devices;
         // Screen readers read the window's title as it opens.
         Text = devices.Count == 0 ? $"Gearfuel. {NoDevices}" : "Gearfuel. " + string.Join(". ", devices.Select(DeviceLine));
-        var style = Style.Current;
-        using (var fonts = new Fonts(Scale, style))
-        {
-            _layout = Arrange(devices, Scale, fonts.Measure);
-            Render(fonts, style);
-        }
-        var screen = Screen.FromPoint(icon);
-        _target = Place(_layout.Size, icon, screen.Bounds, screen.WorkingArea, Scale(style.Gap100));
-        Bounds = _target;
-        Invalidate();
+        Relayout();
         if (Visible) return;
 
         // Windows animates the card as it opens and closes, as it does any window, and only while its animations are on.
@@ -187,7 +215,133 @@ sealed unsafe partial class Flyout : Form
     {
         if (!Visible) return;
         DismissedAt = Environment.TickCount64;
+        _tooltip.Hide(this);
         Hide();
+    }
+
+    /// <summary>Opens a device's chart, or closes it if open; one at a time.</summary>
+    internal void Expand(string id)
+    {
+        if (Index(id) is not (>= 0 and var index) || _timelines[index] is null) return;
+        _expanded = _expanded == id ? null : id;
+        ShowReading(null);
+        Relayout();
+        AccessibilityNotifyClients(AccessibleEvents.StateChange, index);
+    }
+
+    int Index(string? id) => id is null ? -1 : _devices.ToList().FindIndex(d => d.Id == id);
+
+    // Sizes and draws the card anew, as when a tile opens, and puts it in place: it grows away from the taskbar.
+    void Relayout()
+    {
+        _now = DateTimeOffset.Now;
+        _timelines = _devices.Select(d => d.NoLevel is null ? Timelines(d.Id) : null).ToArray();
+        var expanded = Index(_expanded);
+        if (expanded < 0 || _timelines[expanded] is null)
+        {
+            _expanded = null;
+            expanded = -1;
+        }
+        var style = Style.Current;
+        using (var fonts = new Fonts(Scale, style))
+        {
+            _layout = Arrange(_devices, Scale, fonts.Measure, expanded, chevrons: _timelines.Any(t => t is not null));
+            _plot = expanded < 0 ? Rectangle.Empty : Plot(ChartArea(Boxes(_layout, _devices.Count, Scale).ElementAt(expanded), Scale), fonts, Scale);
+            Render(fonts, style);
+        }
+        var screen = Screen.FromPoint(_icon);
+        _target = Place(_layout.Size, _icon, screen.Bounds, screen.WorkingArea, Scale(style.Gap100));
+        Bounds = _target;
+        Invalidate();
+    }
+
+    // Draws the card anew as it is, as when the pointer moves to another tile.
+    void Redraw()
+    {
+        var style = Style.Current;
+        using (var fonts = new Fonts(Scale, style)) Render(fonts, style);
+        Invalidate();
+    }
+
+    TileState State(int index)
+    {
+        var timeline = index < _timelines.Length ? _timelines[index] : null;
+        return new(Hovered: index == _hovered,
+            Focused: _keyboard && Index(_focused) == index,
+            Expandable: timeline is not null,
+            Chart: index == _layout.Expanded && timeline is not null ? new(timeline, _now, _pointed) : null);
+    }
+
+    int TileAt(Point point)
+    {
+        var i = 0;
+        foreach (var box in Boxes(_layout, _devices.Count, Scale))
+        {
+            if (i < _devices.Count && box.Contains(point)) return i;
+            i++;
+        }
+        return -1;
+    }
+
+    protected override void OnMouseMove(MouseEventArgs e)
+    {
+        base.OnMouseMove(e);
+        var hovered = TileAt(e.Location);
+        var pointed = PointedAt(e.Location);
+        if (hovered == _hovered && pointed == _pointed) return;
+        _hovered = hovered;
+        if (pointed != _pointed) ShowReading(pointed, e.Location);
+        Redraw();
+    }
+
+    protected override void OnMouseLeave(EventArgs e)
+    {
+        base.OnMouseLeave(e);
+        // The tooltip coming up near the pointer counts as leaving, though the pointer is still over the card.
+        if (Bounds.Contains(Cursor.Position)) return;
+        _hovered = -1;
+        ShowReading(null);
+        Redraw();
+    }
+
+    // A click on a tile's top, where its ring and values are, opens or closes its chart; one on the chart itself doesn't.
+    protected override void OnMouseClick(MouseEventArgs e)
+    {
+        base.OnMouseClick(e);
+        if (e.Button != MouseButtons.Left || TileAt(e.Location) is not (>= 0 and var index)) return;
+        var tile = Boxes(_layout, _devices.Count, Scale).ElementAt(index);
+        if (e.Y >= tile.Top + _layout.TileHeight) return;
+        _focused = _devices[index].Id;
+        _keyboard = false;
+        Expand(_devices[index].Id);
+    }
+
+    // The reading nearest the pointer, over the open chart.
+    Reading? PointedAt(Point point)
+    {
+        if (_layout.Expanded < 0 || _timelines[_layout.Expanded] is not { } timeline) return null;
+        var area = Rectangle.FromLTRB(_plot.Left - Scale(6), _plot.Top - Scale(6), _plot.Right + Scale(6), _plot.Bottom + Scale(6));
+        if (!area.Contains(point) || _plot.Width <= 0) return null;
+        var start = HistoryChart.Start(timeline, _now);
+        var at = start + (_now - start) * Math.Clamp((point.X - _plot.Left) / (double)_plot.Width, 0, 1);
+        return HistoryChart.Nearest(timeline, start, at);
+    }
+
+    // Shows a reading's tooltip just above the pointer, clear of it and of the line under it, or hides it.
+    void ShowReading(Reading? reading, Point at = default)
+    {
+        _pointed = reading;
+        if (reading is not { } r || _layout.Expanded < 0)
+        {
+            _tooltip.Hide(this);
+            return;
+        }
+        var device = _devices[_layout.Expanded];
+        var before = _timelines[_layout.Expanded] is { } timeline ? HistoryChart.Before(timeline, r) : null;
+        var text = HistoryChart.Describe(r, before, device.Approximate);
+        var size = TextRenderer.MeasureText(text, SystemFonts.StatusFont);
+        var padding = Scale(8);
+        _tooltip.Show(text, this, at.X - (size.Width + 2 * padding) / 2, at.Y - size.Height - 2 * padding - Scale(12));
     }
 
     // Alt+F4 closes the card as Esc does, rather than destroying it for good.
@@ -206,11 +360,79 @@ sealed unsafe partial class Flyout : Form
         Dismiss();
     }
 
+    // Esc closes the card; Tab and the arrow keys move between tiles, and Enter or Space opens or closes one's chart.
     protected override bool ProcessCmdKey(ref Message msg, Keys keyData)
     {
-        if (keyData != Keys.Escape) return base.ProcessCmdKey(ref msg, keyData);
-        Dismiss();
-        return true;
+        switch (keyData)
+        {
+            case Keys.Escape:
+                Dismiss();
+                return true;
+            case Keys.Tab or Keys.Down:
+                MoveFocus(1);
+                return true;
+            case Keys.Shift | Keys.Tab or Keys.Up:
+                MoveFocus(-1);
+                return true;
+            case Keys.Enter or Keys.Space when Index(_focused) >= 0:
+                _keyboard = true;
+                Expand(_focused!);
+                return true;
+            default:
+                return base.ProcessCmdKey(ref msg, keyData);
+        }
+    }
+
+    void MoveFocus(int by)
+    {
+        if (_devices.Count == 0) return;
+        var index = Index(_focused);
+        index = index < 0 ? (by > 0 ? 0 : _devices.Count - 1) : (index + by + _devices.Count) % _devices.Count;
+        _focused = _devices[index].Id;
+        _keyboard = true;
+        Redraw();
+        AccessibilityNotifyClients(AccessibleEvents.Focus, index);
+    }
+
+    protected override AccessibleObject CreateAccessibilityInstance() => new CardAccessible(this);
+
+    // Screen readers read each tile as an item of the card, with its chart's summary once open.
+    sealed class CardAccessible(Flyout card) : ControlAccessibleObject(card)
+    {
+        public override int GetChildCount() => card._devices.Count;
+
+        public override AccessibleObject? GetChild(int index) => index >= 0 && index < card._devices.Count ? new TileAccessible(card, index) : null;
+
+        public override AccessibleObject? GetFocused() => card.Index(card._focused) is >= 0 and var index ? GetChild(index) : this;
+    }
+
+    sealed class TileAccessible(Flyout card, int index) : AccessibleObject
+    {
+        bool Valid => index < card._devices.Count;
+        bool Expandable => Valid && index < card._timelines.Length && card._timelines[index] is not null;
+        bool Expanded => Valid && card._layout.Expanded == index;
+
+        public override string? Name => Valid ? DeviceLine(card._devices[index]) : null;
+        public override AccessibleRole Role => AccessibleRole.ListItem;
+        public override AccessibleObject? Parent => card.AccessibilityObject;
+
+        public override Rectangle Bounds =>
+            Valid ? card.RectangleToScreen(Boxes(card._layout, card._devices.Count, card.Scale).ElementAt(index)) : Rectangle.Empty;
+
+        public override AccessibleStates State =>
+            AccessibleStates.Focusable
+            | (Valid && card.Index(card._focused) == index ? AccessibleStates.Focused : 0)
+            | (Expandable ? Expanded ? AccessibleStates.Expanded : AccessibleStates.Collapsed : 0);
+
+        public override string? DefaultAction => Expandable ? Expanded ? "Collapse" : "Expand" : null;
+
+        public override string? Description =>
+            Expanded && card._timelines[index] is { } timeline ? HistoryChart.Summary(timeline, HistoryChart.Start(timeline, card._now), card._now) : null;
+
+        public override void DoDefaultAction()
+        {
+            if (Expandable) card.Expand(card._devices[index].Id);
+        }
     }
 
     internal enum Edge { Bottom, Top, Left, Right }
@@ -238,18 +460,21 @@ sealed unsafe partial class Flyout : Form
         var i = 0;
         foreach (var tile in Boxes(_layout, _devices.Count, Scale))
         {
+            var state = i < _devices.Count ? State(i) : null;
             var device = i < _devices.Count ? _devices[i++] : null;
+            // A tile that opens lights up under the pointer, as Windows' own do.
+            var overlay = state is { Hovered: true, Expandable: true } ? Theme.TileHoverOverlay : Theme.TileOverlay;
             if (!seeThrough)
             {
-                using var box = DrawBox(device, tile.Size, Theme.Card, Theme.Tile, fonts, style, System.Drawing.Text.TextRenderingHint.ClearTypeGridFit);
+                using var box = DrawBox(device, state, tile.Size, Theme.Card, Theme.Over(overlay, Theme.Card), fonts, style, System.Drawing.Text.TextRenderingHint.ClearTypeGridFit);
                 using var g = Graphics.FromImage(canvas);
                 g.DrawImageUnscaled(box, tile.Location);
                 continue;
             }
             // A box that shows through can't be drawn as such with smoothed text; drawn over black and over white
             // instead, how much the two differ says how much of each pixel shows through.
-            using var overBlack = DrawBox(device, tile.Size, Color.Black, Theme.Over(Theme.TileOverlay, Color.Black), fonts, style, System.Drawing.Text.TextRenderingHint.AntiAliasGridFit);
-            using var overWhite = DrawBox(device, tile.Size, Color.White, Theme.Over(Theme.TileOverlay, Color.White), fonts, style, System.Drawing.Text.TextRenderingHint.AntiAliasGridFit);
+            using var overBlack = DrawBox(device, state, tile.Size, Color.Black, Theme.Over(overlay, Color.Black), fonts, style, System.Drawing.Text.TextRenderingHint.AntiAliasGridFit);
+            using var overWhite = DrawBox(device, state, tile.Size, Color.White, Theme.Over(overlay, Color.White), fonts, style, System.Drawing.Text.TextRenderingHint.AntiAliasGridFit);
             Combine(canvas, tile.Location, overBlack, overWhite);
         }
         if (_canvas != 0) DeleteObject(_canvas);
@@ -260,13 +485,13 @@ sealed unsafe partial class Flyout : Form
     }
 
     // A device's box, drawn on an image of what's behind it: outside its rounded corners, that shows.
-    Bitmap DrawBox(DeviceStatus? device, Size size, Color behind, Color color, Fonts fonts, Style style, System.Drawing.Text.TextRenderingHint text)
+    Bitmap DrawBox(DeviceStatus? device, TileState? state, Size size, Color behind, Color color, Fonts fonts, Style style, System.Drawing.Text.TextRenderingHint text)
     {
         var box = new Bitmap(size.Width, size.Height, PixelFormat.Format24bppRgb);
         using var g = Graphics.FromImage(box);
         g.TextRenderingHint = text;
         g.Clear(behind);
-        DrawBox(g, device, new Rectangle(Point.Empty, size), _layout, fonts, Scale, style with { Box = color });
+        DrawBox(g, device, new Rectangle(Point.Empty, size), _layout, fonts, Scale, style with { Box = color }, state);
         return box;
     }
 
@@ -360,25 +585,34 @@ sealed unsafe partial class Flyout : Form
     internal static IEnumerable<Rectangle> Boxes(Tiles layout, int devices, Func<int, int> scale)
     {
         var outer = scale(Outer100);
+        var y = outer;
         for (var i = 0; i < Math.Max(1, devices); i++)
-            yield return new Rectangle(outer, outer + i * (layout.TileHeight + scale(TileGap100)), layout.TileWidth, layout.TileHeight);
+        {
+            var height = layout.TileHeight + (i == layout.Expanded ? layout.ChartHeight : 0);
+            yield return new Rectangle(outer, y, layout.TileWidth, height);
+            y += height + scale(TileGap100);
+        }
     }
 
     /// <summary>Draws the card: a box for each device on the card's background.</summary>
-    internal static void DrawCard(Graphics g, Size size, IReadOnlyList<DeviceStatus> devices, Tiles layout, Fonts fonts, Func<int, int> scale, Style style)
+    /// <param name="states">How each device's tile shows, e.g. with its chart open; as usual if none.</param>
+    internal static void DrawCard(Graphics g, Size size, IReadOnlyList<DeviceStatus> devices, Tiles layout, Fonts fonts, Func<int, int> scale, Style style, IReadOnlyList<TileState>? states = null)
     {
         g.Clear(Theme.Card);
         var i = 0;
         foreach (var box in Boxes(layout, devices.Count, scale))
-            DrawBox(g, devices.Count > 0 ? devices[i++] : null, box, layout, fonts, scale, style);
+        {
+            var state = states is not null && i < states.Count ? states[i] : null;
+            DrawBox(g, devices.Count > 0 ? devices[i++] : null, box, layout, fonts, scale, style, state);
+        }
     }
 
     // A device's box, or with none, the box that says no devices were found.
-    static void DrawBox(Graphics g, DeviceStatus? device, Rectangle box, Tiles layout, Fonts fonts, Func<int, int> scale, Style style)
+    static void DrawBox(Graphics g, DeviceStatus? device, Rectangle box, Tiles layout, Fonts fonts, Func<int, int> scale, Style style, TileState? state = null)
     {
         if (device is not null)
         {
-            DrawTile(g, device, box, layout, fonts, scale, style);
+            DrawTile(g, device, box, layout, fonts, scale, style, state);
             return;
         }
         Fill(g, box, scale, style);
@@ -413,7 +647,9 @@ sealed unsafe partial class Flyout : Form
     /// </summary>
     /// <param name="scale">From pixels at 100% to pixels on the card's monitor.</param>
     /// <param name="measure">A text's width in the font it's drawn in.</param>
-    internal static Tiles Arrange(IReadOnlyList<DeviceStatus> devices, Func<int, int> scale, Func<string, Kind, int> measure)
+    /// <param name="expanded">The tile showing its chart, or -1.</param>
+    /// <param name="chevrons">Whether any tile opens, so each gets room for a chevron.</param>
+    internal static Tiles Arrange(IReadOnlyList<DeviceStatus> devices, Func<int, int> scale, Func<string, Kind, int> measure, int expanded = -1, bool chevrons = false)
     {
         var padding = scale(TilePadding100);
         var outer = scale(Outer100);
@@ -433,17 +669,20 @@ sealed unsafe partial class Flyout : Form
         for (var i = 1; i < x.Length; i++) x[i] = Math.Max(text * i / x.Length, x[i - 1] + widths[i - 1] + gap);
         text = Math.Max(text, x[^1] + widths[^1]);
 
-        var tileWidth = padding + scale(Ring100) + scale(RingGap100) + text + padding;
+        var chevron = chevrons ? scale(ChevronGap100) + scale(Chevron100) : 0;
+        var tileWidth = padding + scale(Ring100) + scale(RingGap100) + text + chevron + padding;
         var tileHeight = padding + scale(Ring100) + padding;
-        var height = outer + devices.Count * tileHeight + (devices.Count - 1) * scale(TileGap100) + outer;
-        return new(new(outer + tileWidth + outer, height), tileWidth, tileHeight, text, x);
+        expanded = expanded < devices.Count ? expanded : -1;
+        var chart = expanded >= 0 ? scale(ChartGap100) + scale(Plot100) + scale(AxisGap100) + scale(LabelSize100 + 4) : 0;
+        var height = outer + devices.Count * tileHeight + chart + (devices.Count - 1) * scale(TileGap100) + outer;
+        return new(new(outer + tileWidth + outer, height), tileWidth, tileHeight, text, x, expanded, chart, chevron);
     }
 
     /// <summary>
     /// Draws a device's tile. The ring is the one in the tray icon. The name's top and the labels' bottom are on the
     /// ring's top and bottom edges, to the pixel: text is placed by where it really draws, not by its line height.
     /// </summary>
-    internal static void DrawTile(Graphics g, DeviceStatus device, Rectangle tile, Tiles layout, Fonts fonts, Func<int, int> scale, Style style)
+    internal static void DrawTile(Graphics g, DeviceStatus device, Rectangle tile, Tiles layout, Fonts fonts, Func<int, int> scale, Style style, TileState? state = null)
     {
         Fill(g, tile, scale, style);
         var smoothing = g.SmoothingMode;
@@ -452,7 +691,10 @@ sealed unsafe partial class Flyout : Form
         var padding = scale(TilePadding100);
         var ring = new Rectangle(tile.X + padding, tile.Y + padding, scale(Ring100), scale(Ring100));
         DrawRing(g, device, ring, scale(100) / 100f, style.Background);
+        if (state?.Focused == true) DrawFocus(g, tile, scale, style);
         g.SmoothingMode = smoothing;
+        if (state?.Expandable == true && layout.Chevron > 0) DrawChevron(g, ring, tile, open: state.Chart is not null, scale);
+        if (state?.Chart is { } chart) DrawChart(g, ChartArea(tile, scale), chart, device, fonts, scale, style);
 
         var x = ring.Right + scale(RingGap100);
         var color = device.Unreachable ? Theme.SecondaryText : Theme.Text;
@@ -494,6 +736,132 @@ sealed unsafe partial class Flyout : Form
             TextRenderer.DrawText(g, cell.Value, fonts.Value, new Point(x + layout.ColumnX[i], valueY), valueColor, Line);
             TextRenderer.DrawText(g, cell.Label, fonts.Label, new Point(x + layout.ColumnX[i], labelY), Theme.SecondaryText, Line);
         }
+    }
+
+    // Windows' focus rectangle: two pixels in the text's color, just inside the box.
+    static void DrawFocus(Graphics g, Rectangle tile, Func<int, int> scale, Style style)
+    {
+        var width = Math.Max(2, scale(2));
+        var inner = Rectangle.Inflate(tile, -width / 2 - 1, -width / 2 - 1);
+        using var pen = new Pen(Theme.Text, width);
+        if (!style.Rounded)
+        {
+            g.DrawRectangle(pen, inner);
+            return;
+        }
+        using var shape = Rounded(inner, scale(style.Corner100));
+        g.DrawPath(pen, shape);
+    }
+
+    // Windows' chevron, down to open the chart and up to close it, at the tile's end beside the ring.
+    static void DrawChevron(Graphics g, Rectangle ring, Rectangle tile, bool open, Func<int, int> scale)
+    {
+        const string down = "", up = "";
+        using var font = new Font(Theme.IconFont, scale(Chevron100), GraphicsUnit.Pixel);
+        var glyph = open ? up : down;
+        var size = TextRenderer.MeasureText(glyph, font, Size.Empty, Line);
+        var ink = Ink(glyph, font);
+        var x = tile.Right - scale(TilePadding100) - scale(Chevron100) + (scale(Chevron100) - size.Width) / 2;
+        var y = ring.Top + ring.Height / 2 - (ink.Top + ink.Bottom + 1) / 2;
+        TextRenderer.DrawText(g, glyph, font, new Point(x, y), Theme.SecondaryText, Line);
+    }
+
+    /// <summary>Where an open tile's chart goes: under its ring, across the tile.</summary>
+    internal static Rectangle ChartArea(Rectangle tile, Func<int, int> scale)
+    {
+        var padding = scale(TilePadding100);
+        var top = tile.Y + padding + scale(Ring100) + scale(ChartGap100);
+        return Rectangle.FromLTRB(tile.X + padding, top, tile.Right - padding, tile.Bottom - padding);
+    }
+
+    /// <summary>The chart's plot within its area: right of the levels, above the days.</summary>
+    internal static Rectangle Plot(Rectangle area, Fonts fonts, Func<int, int> scale)
+    {
+        var labels = fonts.Measure("100%", Kind.Label);
+        var ink = Ink("100%", fonts.Label);
+        // Room above for the top level's text, centered on its line.
+        var top = area.Top + (ink.Bottom - ink.Top + 1) / 2;
+        return Rectangle.FromLTRB(area.Left + labels + scale(AxisLabelsGap100), top, area.Right, area.Top + scale(Plot100));
+    }
+
+    /// <summary>
+    /// A device's battery over time: faint lines at 0, 50 and 100%, the days below, its level in the ring's color, green
+    /// while charging, and dashed where Gearfuel didn't see it: asleep, the PC off, or away.
+    /// </summary>
+    static void DrawChart(Graphics g, Rectangle area, Chart chart, DeviceStatus device, Fonts fonts, Func<int, int> scale, Style style)
+    {
+        var plot = Plot(area, fonts, scale);
+        var start = HistoryChart.Start(chart.Timeline, chart.Now);
+        var span = (chart.Now - start).TotalSeconds;
+        float X(DateTimeOffset time) => plot.Left + (float)((time - start).TotalSeconds / span) * plot.Width;
+        float Y(double percent) => plot.Top + (float)((100 - Math.Clamp(percent, 0, 100)) / 100) * plot.Height;
+        var s = scale(100) / 100f;
+
+        var ink = Ink("100%", fonts.Label);
+        using (var grid = new Pen(Theme.Gridline, Math.Max(1, s)))
+        {
+            foreach (var level in new[] { 100, 50, 0 })
+            {
+                var y = Y(level);
+                g.DrawLine(grid, plot.Left, y, plot.Right, y);
+                var text = $"{level}%";
+                TextRenderer.DrawText(g, text, fonts.Label, new Point(plot.Left - scale(AxisLabelsGap100) - fonts.Measure(text, Kind.Label), (int)Math.Round(y) - (ink.Top + ink.Bottom + 1) / 2), Theme.SecondaryText, Line);
+            }
+        }
+
+        // Every so many days when they're narrow; their names start just under the plot.
+        var widest = fonts.Measure(chart.Now - start <= TimeSpan.FromDays(8) ? "Wed" : "Dec 30", Kind.Label) + scale(12);
+        var every = (int)Math.Ceiling(widest / (plot.Width / ((chart.Now - start).TotalDays)));
+        // Each under the middle of its day, so they're evenly spaced; one that doesn't fit there, at an end, is left out.
+        var dayY = plot.Bottom + scale(AxisGap100) - ink.Top;
+        var free = plot.Left - scale(4);
+        foreach (var (at, text) in HistoryChart.Days(start, chart.Now, every))
+        {
+            var width = fonts.Measure(text, Kind.Label);
+            var x = (int)Math.Round(X(at)) - width / 2;
+            if (x < free || x + width > area.Right) continue;
+            TextRenderer.DrawText(g, text, fonts.Label, new Point(x, dayY), Theme.SecondaryText, Line);
+            free = x + width + scale(12);
+        }
+
+        var smoothing = g.SmoothingMode;
+        g.SmoothingMode = SmoothingMode.AntiAlias;
+        var clip = g.Clip;
+        g.SetClip(Rectangle.FromLTRB(plot.Left, area.Top, plot.Right + scale(4), plot.Bottom + scale(4)));
+        var color = Theme.For(Tone.Normal);
+        using var use = new Pen(color, 1.75f * s) { StartCap = LineCap.Round, EndCap = LineCap.Round, LineJoin = LineJoin.Round };
+        using var charging = new Pen(Theme.For(Tone.Charging), 2.25f * s) { StartCap = LineCap.Round, EndCap = LineCap.Round };
+        using var unwatched = new Pen(Theme.SecondaryText, 1.25f * s) { DashPattern = [3, 3] };
+        var lines = HistoryChart.Lines(chart.Timeline, start, chart.Now);
+        foreach (var (from, to, kind) in lines)
+        {
+            var pen = kind switch { HistoryChart.Kind.Charging => charging, HistoryChart.Kind.Unwatched => unwatched, _ => use };
+            g.DrawLine(pen, X(from.Time), Y(from.Percent), X(to.Time), Y(to.Percent));
+        }
+        // A single reading, as for a device just found, shows as a dot.
+        var shown = HistoryChart.Shown(chart.Timeline, start);
+        if (shown.Count == 1 && lines.All(l => l.Kind == HistoryChart.Kind.Unwatched))
+        {
+            var r = 2.5f * s;
+            using var dot = new SolidBrush(color);
+            g.FillEllipse(dot, X(shown[0].Time) - r, Y(shown[0].Percent) - r, 2 * r, 2 * r);
+        }
+        g.Clip = clip;
+
+        // The reading under the pointer: a line down to the days, and a dot on it.
+        if (chart.Pointed is { } pointed)
+        {
+            var x = X(pointed.Time);
+            var y = Y(pointed.Percent);
+            using var guide = new Pen(Color.FromArgb(0x80, Theme.Text), Math.Max(1, s));
+            g.DrawLine(guide, x, plot.Top, x, plot.Bottom);
+            var r = 4f * s;
+            using var dot = new SolidBrush(pointed.Charging ? Theme.For(Tone.Charging) : color);
+            using var edge = new Pen(style.Background, 1.5f * s);
+            g.FillEllipse(dot, x - r, y - r, 2 * r, 2 * r);
+            g.DrawEllipse(edge, x - r, y - r, 2 * r, 2 * r);
+        }
+        g.SmoothingMode = smoothing;
     }
 
     /// <summary>A device as screen readers read the card, in its words, e.g. "DualShock 4: 37%, 1h of use, 3 weeks until empty".</summary>

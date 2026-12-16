@@ -116,6 +116,56 @@ public class FlyoutTests
     }
 
     [Fact]
+    public void AnOpenTile_GrowsByItsChart_AndTilesThatOpen_GetRoomForAChevron()
+    {
+        int Scale(int pixels) => pixels;
+        var devices = new[] { Mouse, Mouse with { Id = "keyboard", Name = "Keyboard" } };
+        using var fonts = new Flyout.Fonts(Scale, Flyout.Style.Windows11);
+        var closed = Flyout.Arrange(devices, Scale, fonts.Measure);
+        var withChevrons = Flyout.Arrange(devices, Scale, fonts.Measure, chevrons: true);
+        var open = Flyout.Arrange(devices, Scale, fonts.Measure, expanded: 0, chevrons: true);
+
+        Assert.True(withChevrons.TileWidth > closed.TileWidth);
+        Assert.Equal(closed.TextWidth, withChevrons.TextWidth);
+        Assert.Equal(closed.Size.Height + open.ChartHeight, open.Size.Height);
+        var boxes = Flyout.Boxes(open, devices.Length, Scale).ToList();
+        Assert.Equal(open.TileHeight + open.ChartHeight, boxes[0].Height);
+        Assert.Equal(open.TileHeight, boxes[1].Height);
+        Assert.Equal(open.Size.Height - 12, boxes[1].Bottom);
+    }
+
+    [Fact]
+    public void AnOpenTile_DrawsItsChart_InTheRingsColor()
+    {
+        int Scale(int pixels) => pixels;
+        var now = DateTimeOffset.Now;
+        var timeline = new Timeline(
+        [
+            new Reading(now.AddDays(-3), 90, false, AfterGap: true),
+            new Reading(now.AddDays(-1), 40, false),
+            new Reading(now, 34, false),
+        ], []);
+        var style = Flyout.Style.Windows11;
+        using var fonts = new Flyout.Fonts(Scale, style);
+        var layout = Flyout.Arrange([Mouse], Scale, fonts.Measure, expanded: 0, chevrons: true);
+        using var bitmap = new Bitmap(layout.Size.Width, layout.Size.Height);
+        using (var g = Graphics.FromImage(bitmap))
+            Flyout.DrawCard(g, layout.Size, [Mouse], layout, fonts, Scale, style, [new(Expandable: true, Chart: new(timeline, now))]);
+
+        var plot = Flyout.Plot(Flyout.ChartArea(Flyout.Boxes(layout, 1, Scale).Single(), Scale), fonts, Scale);
+        var line = Theme.For(Tone.Normal);
+        // At the last day, the line is about a third of the way up: near 34%.
+        var x = plot.Right - 2;
+        var rows = Enumerable.Range(plot.Top, plot.Height + 1).Where(y => Near(bitmap.GetPixel(x, y), line)).ToList();
+        Assert.NotEmpty(rows);
+        Assert.InRange(rows.Average(), plot.Bottom - plot.Height * 0.40, plot.Bottom - plot.Height * 0.28);
+        // Nothing drawn before the history starts.
+        Assert.DoesNotContain(Enumerable.Range(plot.Top, plot.Height), y => Near(bitmap.GetPixel(plot.Left + 4, y), line));
+    }
+
+    static bool Near(Color a, Color b) => Math.Abs(a.R - b.R) + Math.Abs(a.G - b.G) + Math.Abs(a.B - b.B) < 60;
+
+    [Fact]
     public void SeeThroughBox_KeepsHowMuchShowsThrough_AndSolidTextStaysSolid()
     {
         var overlay = Color.FromArgb(0x30, 0xFF, 0xFF, 0xFF);

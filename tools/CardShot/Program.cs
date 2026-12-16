@@ -71,6 +71,18 @@ static partial class Program
             card.Dismiss();
         }
 
+        // A tile open on its chart: a controller's week, charged every few days, and a mouse's few weeks on one charge.
+        foreach (var id in new[] { "pad", "mouse" })
+        {
+            using var card = new Flyout { Timelines = Sample };
+            PressAlt();
+            card.ShowNear(icon, Devices());
+            card.Expand(id);
+            Wait(1500);
+            Capture(Rectangle.Intersect(Rectangle.Inflate(card.Bounds, 32, 32), screen.Bounds), Path.Combine(folder, $"card-{id}-chart-{theme}.png"));
+            card.Dismiss();
+        }
+
         // Windows' own menus, to compare with: the taskbar's, and the sound icon's.
         if (Theme.Windows11)
         {
@@ -166,6 +178,41 @@ static partial class Program
         new("headset", "Arctis Nova 7", 60, true, new TimeLeft(TimeSpan.FromMinutes(40)), TimeSpan.Zero),
         new("sense", "DualSense", 0, false, null, TimeSpan.Zero) { NoLevel = Gearfuel.Devices.PlayStationControllers.NotInFullMode },
     ];
+
+    // Made-up history, read as Gearfuel reads: every minute while in use in the evenings, charged when low.
+    static Timeline? Sample(string id) => id switch
+    {
+        "pad" => Simulate(id, days: 9, start: 70, perHour: 12, step: 10, evening: (19, 22), chargeBelow: 30),
+        "mouse" => Simulate(id, days: 26, start: 60, perHour: 0.83, step: 100 / 255.0, evening: (18, 23), chargeBelow: 20),
+        _ => null,
+    };
+
+    static Timeline? Simulate(string id, int days, double start, double perHour, double step, (int From, int To) evening, double chargeBelow)
+    {
+        var log = new BatteryLog(null);
+        var level = start;
+        var today = DateTime.Today;
+        double Reported() => Math.Round(level / step) * step;
+        for (var day = days; day >= 0; day--)
+        {
+            var date = today.AddDays(-day);
+            if (level < chargeBelow)
+            {
+                for (var at = date.AddHours(10); level < 100; at = at.AddMinutes(1))
+                {
+                    level = Math.Min(100, level + 40 / 60.0);
+                    log.Observe(id, Reported(), true, at, step);
+                }
+                log.Observe(id, Reported(), false, date.AddHours(12), step);
+            }
+            for (var at = date.AddHours(evening.From); at < date.AddHours(evening.To) && at < DateTime.Now; at = at.AddMinutes(1))
+            {
+                level -= perHour / 60;
+                log.Observe(id, Reported(), false, at, step);
+            }
+        }
+        return log.Timeline(id);
+    }
 
     static void Capture(Rectangle area, string path)
     {

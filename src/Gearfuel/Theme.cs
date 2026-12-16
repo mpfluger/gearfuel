@@ -115,8 +115,22 @@ static class Theme
         (false, false) => Color.FromArgb(0xCC, 0x2C, 0x2C, 0x2C),
     };
 
+    /// <summary>A device's box under the pointer, which opens its chart on a click: Windows 11's color for a control
+    /// under the pointer; on Windows 10, a notification's box a shade lighter or darker.</summary>
+    public static Color TileHoverOverlay => (Windows11, IsLight) switch
+    {
+        _ when HighContrast => SystemColors.Window,
+        (true, true) => Color.FromArgb(0x80, 0xF9, 0xF9, 0xF9),
+        (true, false) => Color.FromArgb(0x15, 0xFF, 0xFF, 0xFF),
+        (false, true) => Color.FromArgb(0xCC, 0xE6, 0xE6, 0xE6),
+        (false, false) => Color.FromArgb(0xCC, 0x3A, 0x3A, 0x3A),
+    };
+
     /// <summary>A device's box over the card's solid background.</summary>
     public static Color Tile => Over(TileOverlay, Card);
+
+    /// <summary>A chart's lines at 0, 50 and 100%: faint, so the battery's line stands out.</summary>
+    public static Color Gridline => HighContrast ? SystemColors.GrayText : IsLight ? Color.FromArgb(0x26, 0, 0, 0) : Color.FromArgb(0x26, 0xFF, 0xFF, 0xFF);
 
     /// <summary>The edge of a card on Windows 11, in Windows' own card colors; Windows 10's boxes have none.</summary>
     public static Color TileEdge => HighContrast ? SystemColors.WindowText : IsLight ? Color.FromArgb(0x0F, 0, 0, 0) : Color.FromArgb(0x19, 0, 0, 0);
