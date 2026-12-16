@@ -203,7 +203,7 @@ sealed unsafe partial class TrayMenu : NativeWindow, IDisposable
                 // Windows draws a small triangle over submenu items after this; clipping the whole item away
                 // keeps the chevron drawn here, like the taskbar menu's.
                 if (_entries[IndexOf(draw->ItemData)].Item.Submenu is not null)
-                    ExcludeClipRect(draw->Dc, draw->Item.Left, draw->Item.Top, draw->Item.Right, draw->Item.Bottom);
+                    _ = ExcludeClipRect(draw->Dc, draw->Item.Left, draw->Item.Top, draw->Item.Right, draw->Item.Bottom);
                 m.Result = 1;
                 return;
             // Owner-drawn items have no text Windows could match typed letters with.
@@ -320,7 +320,7 @@ sealed unsafe partial class TrayMenu : NativeWindow, IDisposable
     {
         if (Environment.OSVersion.Version.Build < 18362) return;
         const int forceDark = 2, forceLight = 3;
-        SetPreferredAppMode(Theme.IsLight ? forceLight : forceDark);
+        _ = SetPreferredAppMode(Theme.IsLight ? forceLight : forceDark);
         FlushMenuThemes();
     }
 

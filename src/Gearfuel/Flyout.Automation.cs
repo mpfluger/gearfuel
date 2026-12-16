@@ -7,6 +7,63 @@ namespace Gearfuel;
 // itself; its accessible objects above still answer screen readers that read the older way.
 sealed partial class Flyout
 {
+    protected override AccessibleObject CreateAccessibilityInstance() => new CardAccessible(this);
+
+    // Screen readers read each tile as an item of the card, with its chart's summary once open.
+    sealed class CardAccessible(Flyout card) : ControlAccessibleObject(card)
+    {
+        // A list of devices, as Windows' own flyouts are read.
+        public override AccessibleRole Role => AccessibleRole.List;
+
+        public override int GetChildCount() => card._devices.Count;
+
+        public override AccessibleObject? GetChild(int index) => index >= 0 && index < card._devices.Count ? new TileAccessible(card, index) : null;
+
+        public override AccessibleObject? GetFocused() => card.Index(card._focused) is >= 0 and var index ? GetChild(index) : this;
+    }
+
+    /// <summary>What screen readers are told of a tile, whichever way they read: the tile may be gone, as the card changes.</summary>
+    readonly struct TileFacts(Flyout card, int index)
+    {
+        public bool Valid => index < card._devices.Count;
+        public bool Expandable => Valid && index < card._timelines.Length && card._timelines[index] is not null;
+        public bool Expanded => Valid && card._layout.Expanded == index;
+        public bool Focused => Valid && card.Index(card._focused) == index;
+        public string? Name => Valid ? DeviceLine(card._devices[index]) : null;
+
+        /// <summary>What its chart shows, once open.</summary>
+        public string? Summary => Expanded && card._timelines[index] is { } timeline
+            ? HistoryChart.Summary(timeline, HistoryChart.Start(timeline, card._now), card._now)
+            : null;
+
+        public Rectangle Bounds => Valid ? card.RectangleToScreen(Boxes(card._layout, card._devices.Count, card.Scale).ElementAt(index)) : Rectangle.Empty;
+
+        /// <summary>Opens or closes its chart.</summary>
+        public void Toggle()
+        {
+            if (Expandable) card.Expand(card._devices[index].Id);
+        }
+    }
+
+    sealed class TileAccessible(Flyout card, int index) : AccessibleObject
+    {
+        readonly TileFacts _tile = new(card, index);
+
+        public override string? Name => _tile.Name;
+        public override AccessibleRole Role => AccessibleRole.ListItem;
+        public override AccessibleObject? Parent => card.AccessibilityObject;
+        public override Rectangle Bounds => _tile.Bounds;
+
+        public override AccessibleStates State =>
+            AccessibleStates.Focusable
+            | (_tile.Focused ? AccessibleStates.Focused : 0)
+            | (_tile.Expandable ? _tile.Expanded ? AccessibleStates.Expanded : AccessibleStates.Collapsed : 0);
+
+        public override string? DefaultAction => _tile.Expandable ? _tile.Expanded ? "Collapse" : "Expand" : null;
+        public override string? Description => _tile.Summary;
+        public override void DoDefaultAction() => _tile.Toggle();
+    }
+
     const int WmGetObject = 0x003D;
     const int UiaRootObjectId = -25;
 
@@ -49,14 +106,14 @@ sealed partial class Flyout
     void AutomationFocusChanged(int index)
     {
         if (_automation is null || index < 0 || !UiaClientsAreListening()) return;
-        Raise(TileProviderAt(index), provider => UiaRaiseAutomationEvent(provider, AutomationFocusChangedEventId));
+        Raise(TileProviderAt(index), provider => _ = UiaRaiseAutomationEvent(provider, AutomationFocusChangedEventId));
     }
 
     // Tells Narrator a tile's chart opened or closed.
     void AutomationExpandedChanged(int index, bool expanded)
     {
         if (_automation is null || index < 0 || !UiaClientsAreListening()) return;
-        Raise(TileProviderAt(index), provider => UiaRaiseAutomationPropertyChangedEvent(provider, ExpandCollapseStatePropertyId,
+        Raise(TileProviderAt(index), provider => _ = UiaRaiseAutomationPropertyChangedEvent(provider, ExpandCollapseStatePropertyId,
             Variant.Int(expanded ? StateCollapsed : StateExpanded), Variant.Int(expanded ? StateExpanded : StateCollapsed)));
     }
 
@@ -129,24 +186,19 @@ sealed partial class Flyout
     [ComVisible(true)]
     sealed class TileProvider(Flyout card, int index) : IRawElementProviderSimple, IRawElementProviderFragment, IExpandCollapseProvider
     {
-        bool Valid => index < card._devices.Count;
-        bool Expandable => Valid && index < card._timelines.Length && card._timelines[index] is not null;
-        bool Expanded => Valid && card._layout.Expanded == index;
+        readonly TileFacts _tile = new(card, index);
 
         public ProviderOptions ProviderOptions => ProviderOptions.ServerSideProvider | ProviderOptions.UseComThreading;
 
-        public object? GetPatternProvider(int patternId) => patternId == ExpandCollapsePatternId && Expandable ? this : null;
+        public object? GetPatternProvider(int patternId) => patternId == ExpandCollapsePatternId && _tile.Expandable ? this : null;
 
-        public object? GetPropertyValue(int propertyId) => !Valid ? null : propertyId switch
+        public object? GetPropertyValue(int propertyId) => !_tile.Valid ? null : propertyId switch
         {
             ControlTypePropertyId => ListItemControlType,
-            NamePropertyId => DeviceLine(card._devices[index]),
-            // What its chart shows, once open.
-            HelpTextPropertyId => Expanded && card._timelines[index] is { } timeline
-                ? HistoryChart.Summary(timeline, HistoryChart.Start(timeline, card._now), card._now)
-                : null,
+            NamePropertyId => _tile.Name,
+            HelpTextPropertyId => _tile.Summary,
             IsKeyboardFocusablePropertyId => true,
-            HasKeyboardFocusPropertyId => ActiveForm == card && card.Index(card._focused) == index,
+            HasKeyboardFocusPropertyId => ActiveForm == card && _tile.Focused,
             IsEnabledPropertyId => true,
             AutomationIdPropertyId => $"Device{index + 1}",
             _ => null,
@@ -164,14 +216,13 @@ sealed partial class Flyout
 
         public int[] GetRuntimeId() => [AppendRuntimeId, index + 1];
 
-        public UiaRect BoundingRectangle =>
-            Valid ? UiaRect.From(card.RectangleToScreen(Boxes(card._layout, card._devices.Count, card.Scale).ElementAt(index))) : default;
+        public UiaRect BoundingRectangle => UiaRect.From(_tile.Bounds);
 
         public IRawElementProviderSimple[]? GetEmbeddedFragmentRoots() => null;
 
         public void SetFocus()
         {
-            if (!Valid) return;
+            if (!_tile.Valid) return;
             card._focused = card._devices[index].Id;
             card._keyboard = true;
             card.Redraw(Enumerable.Range(0, card._devices.Count).ToArray());
@@ -181,15 +232,15 @@ sealed partial class Flyout
 
         public void Expand()
         {
-            if (Expandable && !Expanded) card.Expand(card._devices[index].Id);
+            if (!_tile.Expanded) _tile.Toggle();
         }
 
         public void Collapse()
         {
-            if (Expanded) card.Expand(card._devices[index].Id);
+            if (_tile.Expanded) _tile.Toggle();
         }
 
-        public int ExpandCollapseState => !Expandable ? StateLeaf : Expanded ? StateExpanded : StateCollapsed;
+        public int ExpandCollapseState => !_tile.Expandable ? StateLeaf : _tile.Expanded ? StateExpanded : StateCollapsed;
     }
 
     const int StateCollapsed = 0, StateExpanded = 1, StateLeaf = 3;

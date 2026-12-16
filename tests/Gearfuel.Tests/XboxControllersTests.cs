@@ -21,5 +21,5 @@ public class XboxControllersTests
 
     [Fact]
     public void ControllersAreNamedBySlot() =>
-        Assert.Equal(["Xbox controller", "Xbox controller 2"], new[] { 0, 1 }.Select(slot => XboxControllers.Reading(slot, 2, 3)!.Name));
+        Assert.Equal(["Xbox controller", "Xbox controller 2"], Enumerable.Range(0, 2).Select(slot => XboxControllers.Reading(slot, 2, 3)!.Name));
 }

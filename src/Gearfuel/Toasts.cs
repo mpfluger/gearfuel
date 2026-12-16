@@ -104,7 +104,7 @@ static unsafe partial class Toasts
 
         public HString(string text) => Check(WindowsCreateString(text, (uint)text.Length, out Handle));
 
-        public void Dispose() => WindowsDeleteString(Handle);
+        public void Dispose() => _ = WindowsDeleteString(Handle);
     }
 
     [LibraryImport("combase.dll", StringMarshalling = StringMarshalling.Utf16)]

@@ -3,6 +3,8 @@
   <PropertyGroup>
     <IsPackable>false</IsPackable>
     <OutputType>Exe</OutputType>
+    <!-- For UI Automation's client, to read the card as Narrator does. -->
+    <UseWPF>true</UseWPF>
   </PropertyGroup>
 
   <ItemGroup>
@@ -11,6 +13,8 @@
 
   <ItemGroup>
     <Using Include="Xunit" />
+    <!-- WPF leaves it out of the usual imports. -->
+    <Using Include="System.IO" />
     <ProjectReference Include="..\..\src\Gearfuel\Gearfuel.csproj" />
   </ItemGroup>
 

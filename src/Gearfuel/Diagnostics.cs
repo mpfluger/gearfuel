@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Globalization;
 using System.Text;
 using Gearfuel.Devices;
 
@@ -73,7 +74,7 @@ static class Diagnostics
     public static string Describe(IReadOnlyList<DeviceStatus> devices, IReadOnlyList<HidDevice> hidDevices)
     {
         var report = new StringBuilder();
-        report.AppendLine($"Gearfuel {AppInfo.Version} on Windows {Environment.OSVersion.Version}");
+        report.AppendLine(CultureInfo.InvariantCulture, $"Gearfuel {AppInfo.Version} on Windows {Environment.OSVersion.Version}");
 
         report.AppendLine().AppendLine("Devices:");
         foreach (var d in devices)
@@ -82,12 +83,12 @@ static class Diagnostics
         // One line per collection type; Windows lists most devices several times over.
         report.AppendLine().AppendLine("HID collections (vendor:product usage-page:usage input/output/feature report length name):");
         foreach (var hid in hidDevices.DistinctBy(h => (h.VendorId, h.ProductId, h.UsagePage, h.Usage, h.InputReportLength, h.OutputReportLength, h.FeatureReportLength)).OrderBy(h => h.VendorId).ThenBy(h => h.ProductId))
-            report.AppendLine($"  {hid.VendorId:X4}:{hid.ProductId:X4} {hid.UsagePage:X4}:{hid.Usage:X4} {hid.InputReportLength}/{hid.OutputReportLength}/{hid.FeatureReportLength} {hid.ProductName}");
+            report.AppendLine(CultureInfo.InvariantCulture, $"  {hid.VendorId:X4}:{hid.ProductId:X4} {hid.UsagePage:X4}:{hid.Usage:X4} {hid.InputReportLength}/{hid.OutputReportLength}/{hid.FeatureReportLength} {hid.ProductName}");
 
         report.AppendLine().AppendLine("Recent log:");
         var log = RecentLog();
         if (log.Count == 0) report.AppendLine("  nothing");
-        foreach (var line in log) report.AppendLine($"  {line}");
+        foreach (var line in log) report.AppendLine(CultureInfo.InvariantCulture, $"  {line}");
         return report.ToString();
     }
 
