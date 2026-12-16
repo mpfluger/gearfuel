@@ -62,4 +62,41 @@ public class PlayStationControllersTests
         report[statusOffset] = status;
         return report;
     }
+
+    [Fact]
+    public void AControllersAddress_IsTheSameOverUsbAndBluetooth()
+    {
+        // Over USB, lowest byte first after the report's id; over Bluetooth, as Windows writes the serial number.
+        byte[] dualShock = [0x12, 0x03, 0x02, 0x01, 0xC8, 0xB2, 0x40, 0x08, 0x25, 0x00];
+        byte[] dualSense = [0x09, 0x03, 0x02, 0x01, 0xC8, 0xB2, 0x40, 0x00, 0x00];
+
+        Assert.Equal("40b2c8010203", PlayStationControllers.Address(dualShock, isDualSense: false));
+        Assert.Equal("40b2c8010203", PlayStationControllers.Address(dualSense, isDualSense: true));
+        Assert.Equal("40b2c8010203", PlayStationControllers.Address("40:B2:C8:01:02:03"));
+        Assert.Equal("40b2c8010203", PlayStationControllers.Address("40b2c8010203"));
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("")]
+    [InlineData("00:00:00:00:00:00")]
+    [InlineData("not an address")]
+    public void NoAddress_IsNone(string? serial)
+    {
+        Assert.Null(PlayStationControllers.Address(serial));
+        Assert.Null(PlayStationControllers.Address(new byte[16], isDualSense: false));
+        Assert.Null(PlayStationControllers.Address([0x09, 1, 2, 3, 4, 5, 6], isDualSense: false));
+    }
+
+    [Fact]
+    public void AControllerOnBothConnections_ShowsOnce_WithTheCablesLevel()
+    {
+        Gearfuel.Devices.BatteryReading bluetooth = new("playstation:40b2c8010203", "DualShock 4", 0, false) { NoLevel = PlayStationControllers.NotInFullMode, Connection = "bt" };
+        Gearfuel.Devices.BatteryReading cable = new("playstation:40b2c8010203", "DualShock 4", 60, true) { Connection = "usb" };
+        Gearfuel.Devices.BatteryReading other = new("playstation:40b2c8010204", "DualSense", 80, false) { Connection = "other" };
+
+        var once = PlayStationControllers.OnePerController([bluetooth, other, cable]);
+
+        Assert.Equal(["usb", "other"], once.Select(r => r.Connection));
+    }
 }

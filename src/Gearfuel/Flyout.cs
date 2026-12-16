@@ -47,6 +47,10 @@ sealed unsafe partial class Flyout : Form
     Rectangle _plot;
     Reading? _pointed;
     readonly ToolTip _tooltip = new();
+    // The card's image as last drawn, so a change to one tile redraws just that tile.
+    Bitmap? _image;
+    bool _imageSeeThrough;
+    long _openedAt;
 
     /// <summary>Each device's battery history, for its chart.</summary>
     [System.ComponentModel.DesignerSerializationVisibility(System.ComponentModel.DesignerSerializationVisibility.Hidden)]
@@ -124,7 +128,11 @@ sealed unsafe partial class Flyout : Form
     protected override void Dispose(bool disposing)
     {
         if (_canvas != 0) DeleteObject(_canvas);
-        if (disposing) _tooltip.Dispose();
+        if (disposing)
+        {
+            _tooltip.Dispose();
+            _image?.Dispose();
+        }
         base.Dispose(disposing);
     }
 
@@ -178,13 +186,16 @@ sealed unsafe partial class Flyout : Form
     /// <param name="icon">The icon's center.</param>
     public void ShowNear(Point icon, IReadOnlyList<DeviceStatus> devices)
     {
-        // Each time it opens, it opens as it was at first: every tile closed.
+        // Each time it opens, it opens as it was at first: every tile closed, and the first with the focus, as in
+        // Windows' own flyouts; it shows once the keyboard is used.
         if (!Visible)
         {
-            _expanded = _focused = null;
+            _expanded = null;
+            _focused = devices.FirstOrDefault()?.Id;
             _hovered = -1;
             _keyboard = false;
             _pointed = null;
+            _openedAt = Environment.TickCount64;
         }
         _icon = icon;
         _devices = devices;
@@ -227,6 +238,7 @@ sealed unsafe partial class Flyout : Form
         ShowReading(null);
         Relayout();
         AccessibilityNotifyClients(AccessibleEvents.StateChange, index);
+        AutomationExpandedChanged(index, _layout.Expanded == index);
     }
 
     int Index(string? id) => id is null ? -1 : _devices.ToList().FindIndex(d => d.Id == id);
@@ -255,11 +267,14 @@ sealed unsafe partial class Flyout : Form
         Invalidate();
     }
 
-    // Draws the card anew as it is, as when the pointer moves to another tile.
-    void Redraw()
+    // Draws tiles anew as they are now, as when the pointer moves to another one; only those, as drawing the whole card
+    // at high scaling takes a tenth of a second.
+    void Redraw(params int[] tiles)
     {
+        tiles = tiles.Where(i => i >= 0 && i < _devices.Count).Distinct().ToArray();
+        if (tiles.Length == 0) return;
         var style = Style.Current;
-        using (var fonts = new Fonts(Scale, style)) Render(fonts, style);
+        using (var fonts = new Fonts(Scale, style)) Render(fonts, style, tiles);
         Invalidate();
     }
 
@@ -272,16 +287,19 @@ sealed unsafe partial class Flyout : Form
             Chart: index == _layout.Expanded && timeline is not null ? new(timeline, _now, _pointed) : null);
     }
 
-    int TileAt(Point point)
+    /// <summary>The device's tile at a point on the card, or -1.</summary>
+    internal static int TileAt(Tiles layout, int devices, Func<int, int> scale, Point point)
     {
         var i = 0;
-        foreach (var box in Boxes(_layout, _devices.Count, Scale))
+        foreach (var box in Boxes(layout, devices, scale))
         {
-            if (i < _devices.Count && box.Contains(point)) return i;
+            if (i < devices && box.Contains(point)) return i;
             i++;
         }
         return -1;
     }
+
+    int TileAt(Point point) => TileAt(_layout, _devices.Count, Scale, point);
 
     protected override void OnMouseMove(MouseEventArgs e)
     {
@@ -289,9 +307,14 @@ sealed unsafe partial class Flyout : Form
         var hovered = TileAt(e.Location);
         var pointed = PointedAt(e.Location);
         if (hovered == _hovered && pointed == _pointed) return;
+        var changed = new List<int> { _hovered, hovered };
         _hovered = hovered;
-        if (pointed != _pointed) ShowReading(pointed, e.Location);
-        Redraw();
+        if (pointed != _pointed)
+        {
+            ShowReading(pointed, e.Location);
+            changed.Add(_layout.Expanded);
+        }
+        Redraw([.. changed]);
     }
 
     protected override void OnMouseLeave(EventArgs e)
@@ -299,18 +322,18 @@ sealed unsafe partial class Flyout : Form
         base.OnMouseLeave(e);
         // The tooltip coming up near the pointer counts as leaving, though the pointer is still over the card.
         if (Bounds.Contains(Cursor.Position)) return;
+        var hovered = _hovered;
         _hovered = -1;
         ShowReading(null);
-        Redraw();
+        Redraw(hovered, _layout.Expanded);
     }
 
-    // A click on a tile's top, where its ring and values are, opens or closes its chart; one on the chart itself doesn't.
+    // A click anywhere on a tile opens or closes its chart: opening one grows the card away from the taskbar, which
+    // leaves the chart, not the tile's top, under the pointer.
     protected override void OnMouseClick(MouseEventArgs e)
     {
         base.OnMouseClick(e);
         if (e.Button != MouseButtons.Left || TileAt(e.Location) is not (>= 0 and var index)) return;
-        var tile = Boxes(_layout, _devices.Count, Scale).ElementAt(index);
-        if (e.Y >= tile.Top + _layout.TileHeight) return;
         _focused = _devices[index].Id;
         _keyboard = false;
         Expand(_devices[index].Id);
@@ -374,7 +397,8 @@ sealed unsafe partial class Flyout : Form
             case Keys.Shift | Keys.Tab or Keys.Up:
                 MoveFocus(-1);
                 return true;
-            case Keys.Enter or Keys.Space when Index(_focused) >= 0:
+            // Not the Enter that opened the card from its icon, which can arrive here too.
+            case Keys.Enter or Keys.Space when Index(_focused) >= 0 && Environment.TickCount64 - _openedAt > 400:
                 _keyboard = true;
                 Expand(_focused!);
                 return true;
@@ -386,19 +410,30 @@ sealed unsafe partial class Flyout : Form
     void MoveFocus(int by)
     {
         if (_devices.Count == 0) return;
-        var index = Index(_focused);
-        index = index < 0 ? (by > 0 ? 0 : _devices.Count - 1) : (index + by + _devices.Count) % _devices.Count;
+        var before = Index(_focused);
+        var index = NextFocus(before, _devices.Count, by, shown: _keyboard);
         _focused = _devices[index].Id;
         _keyboard = true;
-        Redraw();
+        Redraw(before, index);
         AccessibilityNotifyClients(AccessibleEvents.Focus, index);
+        AutomationFocusChanged(index);
     }
+
+    /// <summary>
+    /// Where the focus goes from a tile, round from the last to the first: the first key shows it where it is, as it
+    /// doesn't show until the keyboard is used.
+    /// </summary>
+    internal static int NextFocus(int index, int count, int by, bool shown) =>
+        index < 0 ? (by > 0 ? 0 : count - 1) : !shown ? index : (index + by + count) % count;
 
     protected override AccessibleObject CreateAccessibilityInstance() => new CardAccessible(this);
 
     // Screen readers read each tile as an item of the card, with its chart's summary once open.
     sealed class CardAccessible(Flyout card) : ControlAccessibleObject(card)
     {
+        // A list of devices, as Windows' own flyouts are read.
+        public override AccessibleRole Role => AccessibleRole.List;
+
         public override int GetChildCount() => card._devices.Count;
 
         public override AccessibleObject? GetChild(int index) => index >= 0 && index < card._devices.Count ? new TileAccessible(card, index) : null;
@@ -449,19 +484,29 @@ sealed unsafe partial class Flyout : Form
 
     // The card is drawn into an image whose pixels say how much of Windows' blurred background shows through: all of it
     // around the boxes, and a little through the boxes, as in Action Center and Windows 11's flyouts.
-    void Render(Fonts fonts, Style style)
+    // Draws the card, or just the given tiles over it as last drawn.
+    void Render(Fonts fonts, Style style, int[]? only = null)
     {
-        using var canvas = new Bitmap(_layout.Size.Width, _layout.Size.Height, PixelFormat.Format32bppArgb);
         // While transparency effects are off, the background is turned off and the card drawn solid, in Windows' own
         // card colors, rather than in whatever Windows shows instead of its background then.
         var seeThrough = !Theme.HighContrast && Theme.Transparency;
-        using (var g = Graphics.FromImage(canvas))
+        if (only is null || _image is null || _image.Size != _layout.Size || _imageSeeThrough != seeThrough)
+        {
+            only = null;
+            _image?.Dispose();
+            _image = new Bitmap(_layout.Size.Width, _layout.Size.Height, PixelFormat.Format32bppArgb);
+            _imageSeeThrough = seeThrough;
+            using var g = Graphics.FromImage(_image);
             g.Clear(seeThrough ? Color.Transparent : Theme.Card);
-        var i = 0;
+        }
+        var canvas = _image;
+        var i = -1;
         foreach (var tile in Boxes(_layout, _devices.Count, Scale))
         {
+            i++;
+            if (only is not null && !only.Contains(i)) continue;
             var state = i < _devices.Count ? State(i) : null;
-            var device = i < _devices.Count ? _devices[i++] : null;
+            var device = i < _devices.Count ? _devices[i] : null;
             // A tile that opens lights up under the pointer, as Windows' own do.
             var overlay = state is { Hovered: true, Expandable: true } ? Theme.TileHoverOverlay : Theme.TileOverlay;
             if (!seeThrough)

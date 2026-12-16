@@ -135,6 +135,35 @@ public class FlyoutTests
     }
 
     [Fact]
+    public void AClickOnAnOpenTilesChart_FindsThatTile_SoItCloses()
+    {
+        int Scale(int pixels) => pixels;
+        var devices = new[] { Mouse, Mouse with { Id = "keyboard", Name = "Keyboard" } };
+        using var fonts = new Flyout.Fonts(Scale, Flyout.Style.Windows11);
+        var open = Flyout.Arrange(devices, Scale, fonts.Measure, expanded: 0, chevrons: true);
+        var boxes = Flyout.Boxes(open, devices.Length, Scale).ToList();
+        var tile = boxes[0];
+        var chart = Flyout.Plot(Flyout.ChartArea(tile, Scale), fonts, Scale);
+
+        Assert.Equal(0, Flyout.TileAt(open, devices.Length, Scale, new(chart.Left + chart.Width / 2, chart.Top + chart.Height / 2)));
+        Assert.Equal(0, Flyout.TileAt(open, devices.Length, Scale, new(tile.Left + 4, tile.Bottom - 2)));
+        Assert.Equal(1, Flyout.TileAt(open, devices.Length, Scale, new(tile.Left + 4, boxes[1].Top + 2)));
+        // Between tiles: none.
+        Assert.True(boxes[1].Top > tile.Bottom);
+        Assert.Equal(-1, Flyout.TileAt(open, devices.Length, Scale, new(tile.Left + 4, tile.Bottom)));
+    }
+
+    [Theory]
+    [InlineData(-1, 1, true, 0)] // no tile yet: the first
+    [InlineData(-1, -1, true, 2)] // or the last, backwards
+    [InlineData(0, 1, false, 0)] // the first key shows the focus where it is, on the first tile as the card opens
+    [InlineData(0, 1, true, 1)]
+    [InlineData(2, 1, true, 0)] // round from the last to the first
+    [InlineData(0, -1, true, 2)]
+    public void TheFocus_MovesBetweenTiles(int from, int by, bool shown, int to) =>
+        Assert.Equal(to, Flyout.NextFocus(from, count: 3, by, shown));
+
+    [Fact]
     public void AnOpenTile_DrawsItsChart_InTheRingsColor()
     {
         int Scale(int pixels) => pixels;

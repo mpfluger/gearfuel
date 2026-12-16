@@ -106,7 +106,7 @@ static class HistoryChart
         var text = $"{time.ToString("ddd, MMM d", CultureInfo.InvariantCulture)}, {time.ToString("t", CultureInfo.CurrentCulture)} · {(approximate ? "~" : "")}{Math.Round(reading.Percent)}%";
         if (reading.Charging) text += "\nCharging";
         else if (before is null) text += "\nFirst reading";
-        else if (Changed(before.Value, reading)) text += reading.Percent > before.Value.Percent ? "\nCharged while away" : "\nLower after a break";
+        else if (Changed(before.Value, reading)) text += reading.Percent > before.Value.Percent ? "\nCharged while away" : "\nUsed while away";
         return text;
     }
 

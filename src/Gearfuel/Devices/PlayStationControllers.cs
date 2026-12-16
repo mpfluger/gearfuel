@@ -23,16 +23,25 @@ sealed class PlayStationControllers : IBatterySource
     internal const string HeldByAnotherApp = "Another app has it to itself";
     const int SharingViolation = 32;
 
+    // Each controller's id by connection, read once: its Bluetooth address, the same over USB and Bluetooth, so its
+    // history stays one as it's plugged in to charge.
+    // Controllers are read at the same time, each on a thread of its own.
+    readonly System.Collections.Concurrent.ConcurrentDictionary<string, string> _ids = [];
+
     public async Task<IReadOnlyList<BatteryReading>> ReadAsync(IReadOnlyList<HidDevice> hidDevices) =>
-        await EachDevice.ReadAsync(hidDevices.Where(d => d.VendorId == Sony && Models.ContainsKey(d.ProductId)), async device =>
+        OnePerController(await EachDevice.ReadAsync(hidDevices.Where(d => d.VendorId == Sony && Models.ContainsKey(d.ProductId)), async device =>
         {
             var model = Models[device.ProductId];
             var bluetooth = device.Path.Contains("{00001124-", StringComparison.OrdinalIgnoreCase);
-            BatteryReading Unread(string why) => new(device.Path, model, 0, Charging: false) { NoLevel = why, Connection = device.Path };
+            var isDualSense = model.StartsWith("DualSense", StringComparison.Ordinal);
+            var id = IdFor(device, bluetooth, isDualSense);
+            // Known by its connection before version 1.31.1, so what was learned then moves over.
+            var formerId = id == device.Path ? null : device.Path;
+            BatteryReading Unread(string why) => new(id, model, 0, Charging: false) { NoLevel = why, Connection = device.Path, FormerId = formerId };
             try
             {
-                return await ReadBatteryAsync(device, bluetooth, isDualSense: model.StartsWith("DualSense", StringComparison.Ordinal)) is (var percent, var charging, var step)
-                    ? [new(device.Path, model, percent, charging) { Step = step, Connection = device.Path }]
+                return await ReadBatteryAsync(device, bluetooth, isDualSense) is (var percent, var charging, var step)
+                    ? [new(id, model, percent, charging) { Step = step, Connection = device.Path, FormerId = formerId }]
                     // Over Bluetooth, a controller that's on but in its basic mode; over USB, the battery always shows.
                     : bluetooth ? [Unread(NotInFullMode)] : [];
             }
@@ -41,7 +50,58 @@ sealed class PlayStationControllers : IBatterySource
                 // E.g. DS4Windows in its exclusive mode: the controller is there, but can't be opened.
                 return [Unread(HeldByAnotherApp)];
             }
-        });
+        }));
+
+    /// <summary>
+    /// A controller on its cable while still connected over Bluetooth shows up on both: the one with a level, charging
+    /// first, as the cable's is.
+    /// </summary>
+    internal static IReadOnlyList<BatteryReading> OnePerController(IEnumerable<BatteryReading> readings) =>
+        readings.GroupBy(r => r.Id).Select(same => same.OrderBy(r => r.NoLevel is null ? 0 : 1).ThenByDescending(r => r.Charging).First()).ToList();
+
+    // Its address: over Bluetooth, the serial number Windows gives; over USB, from the report DS4Windows reads it from,
+    // which a controller always answers there. Neither switches a controller over Bluetooth to its full mode. Without
+    // one, as for some clones, its connection.
+    string IdFor(HidDevice device, bool bluetooth, bool isDualSense)
+    {
+        if (_ids.TryGetValue(device.Path, out var known)) return known;
+        string? address = null;
+        try
+        {
+            using var handle = device.OpenForFeatures();
+            if (bluetooth) address = Address(HidDevice.SerialNumber(handle));
+            else
+            {
+                var report = new byte[Math.Max(device.FeatureReportLength, 16)];
+                report[0] = isDualSense ? DualSenseAddress : DualShockAddress;
+                if (HidDevice.GetFeature(handle, report)) address = Address(report, isDualSense);
+            }
+        }
+        catch (System.ComponentModel.Win32Exception)
+        {
+        }
+        // Not kept without one: a controller another app holds can be read once it lets go.
+        return address is null ? device.Path : _ids[device.Path] = $"playstation:{address}";
+    }
+
+    const byte DualShockAddress = 0x12, DualSenseAddress = 0x09;
+
+    /// <summary>The address in a USB feature report: six bytes after the report's id, lowest first.</summary>
+    internal static string? Address(ReadOnlySpan<byte> report, bool isDualSense)
+    {
+        if (report.Length < 7 || report[0] != (isDualSense ? DualSenseAddress : DualShockAddress)) return null;
+        var address = report[1..7].ToArray();
+        if (address.All(b => b == 0)) return null;
+        Array.Reverse(address);
+        return Convert.ToHexStringLower(address);
+    }
+
+    /// <summary>The address in a Bluetooth serial number, e.g. "40:b2:c8:01:02:03" or "40b2c8010203".</summary>
+    internal static string? Address(string? serial)
+    {
+        var digits = new string((serial ?? "").Where(Uri.IsHexDigit).ToArray()).ToLowerInvariant();
+        return digits.Length == 12 && digits.Any(c => c != '0') ? digits : null;
+    }
 
     // Paths of Bluetooth HID devices contain the HID service UUID.
     static async Task<(int Percent, bool Charging, double Step)?> ReadBatteryAsync(HidDevice device, bool bluetooth, bool isDualSense)

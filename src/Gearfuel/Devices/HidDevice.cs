@@ -25,6 +25,13 @@ sealed partial record HidDevice(string Path, ushort VendorId, ushort ProductId, 
 
     public static bool SetFeature(SafeFileHandle handle, byte[] report) => HidD_SetFeature(handle, report, report.Length);
 
+    /// <summary>The device's serial number string, if it has one: over Bluetooth, Windows gives the device's address.</summary>
+    public static string? SerialNumber(SafeFileHandle handle)
+    {
+        var buffer = new char[127];
+        return HidD_GetSerialNumberString(handle, buffer, buffer.Length * sizeof(char)) && new string(buffer).TrimEnd('\0') is { Length: > 0 } serial ? serial : null;
+    }
+
     static string[] InterfacePaths()
     {
         var hidInterface = InterfaceClass;
@@ -109,6 +116,10 @@ sealed partial record HidDevice(string Path, ushort VendorId, ushort ProductId, 
     [LibraryImport("hid.dll", StringMarshalling = StringMarshalling.Utf16)]
     [return: MarshalAs(UnmanagedType.U1)]
     private static partial bool HidD_GetProductString(SafeFileHandle handle, [Out] char[] buffer, int byteLength);
+
+    [LibraryImport("hid.dll", StringMarshalling = StringMarshalling.Utf16)]
+    [return: MarshalAs(UnmanagedType.U1)]
+    private static partial bool HidD_GetSerialNumberString(SafeFileHandle handle, [Out] char[] buffer, int byteLength);
 
     [LibraryImport("hid.dll")]
     [return: MarshalAs(UnmanagedType.U1)]
