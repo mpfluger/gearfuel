@@ -13,16 +13,16 @@ public class FlyoutTests
             Flyout.UseColumn(new("id", "Device", percent, charging, left, TimeSpan.FromMinutes(minutesSinceSeen)));
 
         Assert.Equal(("Charging", "Full"), Use(100, charging: true));
-        Assert.Equal(("Remaining", "Learning…"), Use());
-        Assert.Equal(("Remaining", "40h+"), Use(left: new(TimeSpan.FromHours(40), AtLeast: true)));
-        Assert.Equal(("Remaining", "100h+"), Use(left: new(TimeSpan.FromHours(600), AtLeast: true))); // capped
-        Assert.Equal(("Remaining", "40h"), Use(left: new(TimeSpan.FromHours(40))));
-        Assert.Equal(("Remaining", "150h"), Use(left: new(TimeSpan.FromHours(150)))); // in hours, not days
-        Assert.Equal(("Remaining", "45m"), Use(left: new(TimeSpan.FromMinutes(45))));
+        Assert.Equal(("Of use", "Learning…"), Use());
+        Assert.Equal(("Of use", "40h+"), Use(left: new(TimeSpan.FromHours(40), AtLeast: true)));
+        Assert.Equal(("Of use", "100h+"), Use(left: new(TimeSpan.FromHours(600), AtLeast: true))); // capped
+        Assert.Equal(("Of use", "40h"), Use(left: new(TimeSpan.FromHours(40))));
+        Assert.Equal(("Of use", "150h"), Use(left: new(TimeSpan.FromHours(150)))); // in hours, not days
+        Assert.Equal(("Of use", "45m"), Use(left: new(TimeSpan.FromMinutes(45))));
         Assert.Equal(("Until full", "1h"), Use(charging: true, left: new(TimeSpan.FromMinutes(90))));
         Assert.Equal(("Until full", "Learning…"), Use(charging: true));
         // Asleep for an hour: still its time left, not how long ago it answered.
-        Assert.Equal(("Remaining", "40h"), Use(left: new(TimeSpan.FromHours(40)), minutesSinceSeen: 59));
+        Assert.Equal(("Of use", "40h"), Use(left: new(TimeSpan.FromHours(40)), minutesSinceSeen: 59));
     }
 
     [Fact]
@@ -56,7 +56,7 @@ public class FlyoutTests
 
         // Each column starts past the widest text of the one before it: "Until empty" is never cut short.
         Assert.True(withPace.ColumnX[1] >= Measure("Battery", Flyout.Kind.Label) + 16);
-        Assert.True(withPace.ColumnX[2] >= withPace.ColumnX[1] + Measure("Remaining", Flyout.Kind.Label) + 16);
+        Assert.True(withPace.ColumnX[2] >= withPace.ColumnX[1] + Measure("Of use", Flyout.Kind.Label) + 16);
         Assert.True(withPace.ColumnX[2] + Measure("Until empty", Flyout.Kind.Label) <= withPace.TextWidth);
     }
 

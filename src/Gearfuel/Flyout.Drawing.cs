@@ -400,17 +400,17 @@ sealed partial class Flyout
 
     static (string, string)? Battery(DeviceStatus device) => ("Battery", device.Level);
 
-    /// <summary>Hours of use remaining, as Windows words a battery's time, or while charging, the time until full.</summary>
+    /// <summary>Hours of use left, read with its label as "42h of use", or while charging, the time until full.</summary>
     internal static (string Label, string Value)? UseColumn(DeviceStatus device) => device switch
     {
         { Charging: true, Percent: >= 100 } => ("Charging", "Full"),
         { Charging: true, TimeLeft: { AtLeast: true } left } => ("Until full", $"{TimeText.Short(left.Duration)}+"),
         { Charging: true, TimeLeft: { } left } => ("Until full", TimeText.Short(left.Duration)),
         { Charging: true } => ("Until full", "Learning…"),
-        { TimeLeft: null } => ("Remaining", "Learning…"), // until the forecast has enough history
+        { TimeLeft: null } => ("Of use", "Learning…"), // until the forecast has enough history
         // A floor only says "plenty" beyond a point, and stays short that way.
-        { TimeLeft: { AtLeast: true } left } => ("Remaining", $"{TimeText.Hours(TimeSpan.FromHours(Math.Min(left.Duration.TotalHours, 100)))}+"),
-        { TimeLeft: { } left } => ("Remaining", TimeText.Hours(left.Duration)),
+        { TimeLeft: { AtLeast: true } left } => ("Of use", $"{TimeText.Hours(TimeSpan.FromHours(Math.Min(left.Duration.TotalHours, 100)))}+"),
+        { TimeLeft: { } left } => ("Of use", TimeText.Hours(left.Duration)),
     };
 
     /// <summary>How long the use left lasts at the device's usual use; none while charging, or before it was used on a whole day.</summary>
