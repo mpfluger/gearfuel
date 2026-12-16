@@ -18,6 +18,14 @@ unsafe sealed partial class Flyout
     // Windows 11 has a background of its own for flyouts, see-through and blurred, from version 22H2.
     static readonly bool SystemBackdrop = Environment.OSVersion.Version.Build >= 22621;
 
+    // Windows 11's own flyouts lay their color over that blur, mostly covering it: its background gives other apps the
+    // blur alone, which a light window behind washes out, and on some PCs only a flat gray. So the card lays that color
+    // itself, as much as Windows' flyouts do (96% on dark, 85% on light): it looks like them either way.
+    static Color Tint => SystemBackdrop ? Color.FromArgb(Theme.IsLight ? 0xD9 : 0xF5, Theme.Card) : Color.Transparent;
+
+    // What's behind a box drawn to show through, over black and over white: the tint over each.
+    static Color Behind(Color backdrop) => Theme.Over(Tint, backdrop);
+
     // The open tile as drawn without a reading pointed at, so pointing along its chart only draws the reading's guide
     // and dot over it, not the whole tile twice.
     sealed record ChartTile(object Key, Bitmap Whole, Bitmap Over, Bitmap? OverWhite) : IDisposable
@@ -45,8 +53,8 @@ unsafe sealed partial class Flyout
             _chartTile?.Dispose();
             if (seeThrough)
             {
-                var overBlack = DrawBox(device, plain, tile.Size, Color.Black, Theme.Over(overlay, Color.Black), fonts, style, System.Drawing.Text.TextRenderingHint.AntiAliasGridFit);
-                var overWhite = DrawBox(device, plain, tile.Size, Color.White, Theme.Over(overlay, Color.White), fonts, style, System.Drawing.Text.TextRenderingHint.AntiAliasGridFit);
+                var overBlack = DrawBox(device, plain, tile.Size, Behind(Color.Black), Theme.Over(overlay, Behind(Color.Black)), fonts, style, System.Drawing.Text.TextRenderingHint.AntiAliasGridFit);
+                var overWhite = DrawBox(device, plain, tile.Size, Behind(Color.White), Theme.Over(overlay, Behind(Color.White)), fonts, style, System.Drawing.Text.TextRenderingHint.AntiAliasGridFit);
                 var whole = new Bitmap(tile.Width, tile.Height, PixelFormat.Format32bppArgb);
                 Combine(whole, Point.Empty, overBlack, overWhite);
                 drawn = new(key, whole, overBlack, overWhite);
@@ -194,7 +202,7 @@ unsafe sealed partial class Flyout
             _image = new Bitmap(_layout.Size.Width, _layout.Size.Height, PixelFormat.Format32bppArgb);
             _imageSeeThrough = seeThrough;
             using var g = Graphics.FromImage(_image);
-            g.Clear(seeThrough ? Color.Transparent : Theme.Card);
+            g.Clear(seeThrough ? Tint : Theme.Card);
         }
         var canvas = _image;
         var i = -1;
@@ -221,8 +229,8 @@ unsafe sealed partial class Flyout
             }
             // A box that shows through can't be drawn as such with smoothed text; drawn over black and over white
             // instead, how much the two differ says how much of each pixel shows through.
-            using var overBlack = DrawBox(device, state, tile.Size, Color.Black, Theme.Over(overlay, Color.Black), fonts, style, System.Drawing.Text.TextRenderingHint.AntiAliasGridFit);
-            using var overWhite = DrawBox(device, state, tile.Size, Color.White, Theme.Over(overlay, Color.White), fonts, style, System.Drawing.Text.TextRenderingHint.AntiAliasGridFit);
+            using var overBlack = DrawBox(device, state, tile.Size, Behind(Color.Black), Theme.Over(overlay, Behind(Color.Black)), fonts, style, System.Drawing.Text.TextRenderingHint.AntiAliasGridFit);
+            using var overWhite = DrawBox(device, state, tile.Size, Behind(Color.White), Theme.Over(overlay, Behind(Color.White)), fonts, style, System.Drawing.Text.TextRenderingHint.AntiAliasGridFit);
             Combine(canvas, tile.Location, overBlack, overWhite);
         }
         Publish(canvas, changed);

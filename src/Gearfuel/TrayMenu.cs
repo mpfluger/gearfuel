@@ -58,6 +58,8 @@ sealed unsafe partial class TrayMenu : NativeWindow, IDisposable
     {
         _entries.Clear();
         _metrics = Metrics.Current;
+        // Sized for the screen it opens on, as scaled now: Gearfuel's own window keeps the scaling it was made with.
+        if (GetDpiForMonitor(MonitorFromPoint((long)at.Y << 32 | (uint)at.X, MonitorDefaultToNearest), 0, out _dpi, out _) < 0) _dpi = GetDpiForSystem();
         _background = CreateSolidBrush(ColorTranslator.ToWin32(Theme.Background));
         var menu = Build(items);
         var rounding = RoundMenus();
@@ -68,9 +70,19 @@ sealed unsafe partial class TrayMenu : NativeWindow, IDisposable
             // Both as the TrackPopupMenu documentation prescribes for notification icons: without them,
             // the menu doesn't close when clicking elsewhere.
             SetForegroundWindow(Handle);
-            var screen = Screen.FromPoint(at).Bounds;
-            var opensUpward = at.Y > screen.Top + screen.Height / 2;
-            command = TrackPopupMenuEx(menu, TpmReturnCmd | TpmRightButton | (opensUpward ? TpmBottomAlign : 0), at.X, at.Y, Handle, 0);
+            var screen = Screen.FromPoint(at);
+            var opensUpward = at.Y > screen.Bounds.Top + screen.Bounds.Height / 2;
+            var (x, y, align) = (at.X, at.Y, opensUpward ? TpmBottomAlign : 0);
+            // Windows 11's own menus for the taskbar's icons open above it, centered on the icon, and as far from the
+            // taskbar and the screen's edges as its flyouts: so does Gearfuel's there. Windows 10's open at the pointer.
+            if (Theme.Windows11 && at.Y >= screen.WorkingArea.Bottom)
+            {
+                var gap = S(12);
+                var half = RowWidth(items) / 2;
+                var area = screen.WorkingArea;
+                (x, y, align) = (Math.Clamp(at.X, area.Left + gap + half, Math.Max(area.Left + gap + half, area.Right - gap - half)), area.Bottom - gap, TpmBottomAlign | TpmCenterAlign);
+            }
+            command = TrackPopupMenuEx(menu, TpmReturnCmd | TpmRightButton | align, x, y, Handle, 0);
             PostMessageW(Handle, WmNull, 0, 0);
         }
         finally
@@ -217,7 +229,9 @@ sealed unsafe partial class TrayMenu : NativeWindow, IDisposable
         base.WndProc(ref m);
     }
 
-    float Scale => GetDpiForWindow(Handle) / 96f;
+    uint _dpi = 96;
+
+    float Scale => _dpi / 96f;
 
     int S(float pixels) => (int)Math.Round(pixels * Scale);
 
@@ -234,12 +248,18 @@ sealed unsafe partial class TrayMenu : NativeWindow, IDisposable
     {
         var index = IndexOf(measure->ItemData);
         var (item, siblings, _) = _entries[index];
-        using var font = CreateFont();
-        var widest = siblings.Max(i => TextRenderer.MeasureText(i.Text, font, Size.Empty, TextFormatFlags.NoPrefix).Width);
         // Windows adds room for a check mark, less a pixel, to every owner-drawn item's width; take it back.
-        measure->ItemWidth = (uint)Math.Max(S(_metrics.MinWidth), S(_metrics.TextIndent) + widest + S(_metrics.RightPadding) - (GetSystemMetrics(SmCxMenuCheck) - 1));
+        measure->ItemWidth = (uint)Math.Max(S(_metrics.MinWidth), RowWidth(siblings) - (GetSystemMetricsForDpi(SmCxMenuCheck, _dpi) - 1));
         var (top, bottom) = EdgePadding(index);
         measure->ItemHeight = (uint)(S(item.IsSeparator ? _metrics.SeparatorHeight : _metrics.RowHeight) + top + bottom);
+    }
+
+    // A menu's rows as wide as its longest text needs, with the indent and padding: the menu's width, but for Windows
+    // 10's least width.
+    int RowWidth(IReadOnlyList<TrayMenuItem> items)
+    {
+        using var font = CreateFont();
+        return S(_metrics.TextIndent) + items.Max(i => TextRenderer.MeasureText(i.Text, font, Size.Empty, TextFormatFlags.NoPrefix).Width) + S(_metrics.RightPadding);
     }
 
     void Draw(DrawItem* draw)
@@ -280,7 +300,9 @@ sealed unsafe partial class TrayMenu : NativeWindow, IDisposable
         if (item.Submenu is not null) DrawGlyph(g, SubmenuIcon, 12, new RectangleF(row.Right - S(_metrics.ChevronInset + 7), row.Top, S(7), row.Height), text);
 
         using var font = CreateFont();
-        var textBounds = Rectangle.FromLTRB(row.Left + S(_metrics.TextIndent), row.Top, row.Right - S(_metrics.RightPadding), row.Bottom);
+        // Up to the row's end, not its padding: the menu is measured to fit the longest text with its padding, but its
+        // frame can take a pixel or two of that, which would cut the text short.
+        var textBounds = Rectangle.FromLTRB(row.Left + S(_metrics.TextIndent), row.Top, row.Right, row.Bottom);
         // Over a rounded highlight, the text's background isn't all one color, so it's drawn without one there.
         var textBackground = !selected ? Theme.Background : _metrics.HoverRadius == 0 ? Theme.Hover : Color.Empty;
         TextRenderer.DrawText(g, item.Text, font, textBounds, text, textBackground,
@@ -329,7 +351,7 @@ sealed unsafe partial class TrayMenu : NativeWindow, IDisposable
     const int WmMeasureItem = 0x2C, WmDrawItem = 0x2B, WmNull = 0x0, WhCbt = 5, WmMenuChar = 0x120, WmEnterIdle = 0x121, MsgfMenu = 2;
     const uint MsaaMenuSignature = 0xAA0DF00D;
     const uint MfChecked = 0x8, MfPopup = 0x10, MfSeparator = 0x800, MfOwnerDraw = 0x100;
-    const uint TpmRightButton = 0x2, TpmBottomAlign = 0x20, TpmReturnCmd = 0x100;
+    const uint TpmRightButton = 0x2, TpmCenterAlign = 0x4, TpmBottomAlign = 0x20, TpmReturnCmd = 0x100, MonitorDefaultToNearest = 2;
     const uint MimBackground = 0x2, OdsSelected = 0x1;
     const int SmCxMenuCheck = 71;
 
@@ -427,10 +449,16 @@ sealed unsafe partial class TrayMenu : NativeWindow, IDisposable
     private static partial bool PostMessageW(nint window, uint message, nint wParam, nint lParam);
 
     [LibraryImport("user32.dll")]
-    private static partial uint GetDpiForWindow(nint window);
+    private static partial nint MonitorFromPoint(long point, uint flags);
+
+    [LibraryImport("shcore.dll")]
+    private static partial int GetDpiForMonitor(nint monitor, int type, out uint dpiX, out uint dpiY);
 
     [LibraryImport("user32.dll")]
-    private static partial int GetSystemMetrics(int index);
+    private static partial int GetSystemMetricsForDpi(int index, uint dpi);
+
+    [LibraryImport("user32.dll")]
+    private static partial uint GetDpiForSystem();
 
     [LibraryImport("gdi32.dll")]
     private static partial nint CreateSolidBrush(int color);
