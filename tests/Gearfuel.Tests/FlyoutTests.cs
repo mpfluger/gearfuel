@@ -153,6 +153,29 @@ public class FlyoutTests
         Assert.Equal(-1, Flyout.TileAt(open, devices.Length, Scale, new(tile.Left + 4, tile.Bottom)));
     }
 
+    [Fact]
+    public void AReadingsTooltip_IsAboveItsDot_OrBelowIfItWouldCoverTheName()
+    {
+        var tip = new Size(200, 40);
+
+        // Room above: centered over the dot, clear of it.
+        Assert.Equal(new Point(400, 150), Flyout.TipAt(new PointF(500, 200), tip, top: 100, gap: 10));
+        // A reading near the top of the chart: below its dot instead, rather than over the device's name.
+        Assert.Equal(new Point(400, 130), Flyout.TipAt(new PointF(500, 120), tip, top: 100, gap: 10));
+    }
+
+    [Fact]
+    public void AReadingsDot_IsWhereItsTimeAndLevelAre()
+    {
+        var plot = new Rectangle(100, 50, 700, 100);
+        var start = new DateTimeOffset(2026, 12, 8, 0, 0, 0, TimeSpan.Zero);
+        var now = start.AddDays(7);
+
+        Assert.Equal(new PointF(100, 50), Flyout.Dot(plot, start, now, new Reading(start, 100, false)));
+        Assert.Equal(new PointF(450, 100), Flyout.Dot(plot, start, now, new Reading(start.AddDays(3.5), 50, false)));
+        Assert.Equal(new PointF(800, 150), Flyout.Dot(plot, start, now, new Reading(now, 0, false)));
+    }
+
     [Theory]
     [InlineData(-1, 1, true, 0)] // no tile yet: the first
     [InlineData(-1, -1, true, 2)] // or the last, backwards
@@ -183,13 +206,19 @@ public class FlyoutTests
 
         var plot = Flyout.Plot(Flyout.ChartArea(Flyout.Boxes(layout, 1, Scale).Single(), Scale), fonts, Scale);
         var line = Theme.For(Tone.Normal);
+        // Where the line is in a column: its row, and how near its color is to the ring's.
+        (int Row, int Distance) LineAt(int x) => Enumerable.Range(plot.Top, plot.Height + 1)
+            .Select(y => (y, Distance(bitmap.GetPixel(x, y), line))).MinBy(p => p.Item2);
+        int Distance(Color a, Color b) => Math.Abs(a.R - b.R) + Math.Abs(a.G - b.G) + Math.Abs(a.B - b.B);
+
         // At the last day, the line is about a third of the way up: near 34%.
-        var x = plot.Right - 2;
-        var rows = Enumerable.Range(plot.Top, plot.Height + 1).Where(y => Near(bitmap.GetPixel(x, y), line)).ToList();
-        Assert.NotEmpty(rows);
-        Assert.InRange(rows.Average(), plot.Bottom - plot.Height * 0.40, plot.Bottom - plot.Height * 0.28);
-        // Nothing drawn before the history starts.
-        Assert.DoesNotContain(Enumerable.Range(plot.Top, plot.Height), y => Near(bitmap.GetPixel(plot.Left + 4, y), line));
+        var end = Enumerable.Range(plot.Right - 6, 5).Select(LineAt).MinBy(p => p.Distance);
+        Assert.True(end.Distance < 60, $"no line near the end: {end}");
+        Assert.InRange(end.Row, plot.Bottom - plot.Height * 0.40, plot.Bottom - plot.Height * 0.28);
+        // Known for three days, the chart spans those: the line starts at its left edge, near 90%.
+        var first = Enumerable.Range(plot.Left + 2, 5).Select(LineAt).MinBy(p => p.Distance);
+        Assert.True(first.Distance < 60, $"no line at the start: {first}");
+        Assert.InRange(first.Row, plot.Top, plot.Top + plot.Height * 0.2);
     }
 
     static bool Near(Color a, Color b) => Math.Abs(a.R - b.R) + Math.Abs(a.G - b.G) + Math.Abs(a.B - b.B) < 60;

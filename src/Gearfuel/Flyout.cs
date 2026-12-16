@@ -20,6 +20,8 @@ sealed unsafe partial class Flyout : Form
     const int LabelSize100 = 12;
     // A chevron at the end of each tile with a history, as on Windows' own boxes that open; the chart under the ring when
     // open: its plot, then the days below.
+    // How far, side to side, the pointer reaches for a reading on a chart.
+    const int Snap100 = 12;
     const int Chevron100 = 12, ChevronGap100 = 12;
     const int ChartGap100 = 16, Plot100 = 72, AxisGap100 = 6, AxisLabelsGap100 = 8;
     internal const string NoDevices = "No devices with a battery found";
@@ -132,6 +134,7 @@ sealed unsafe partial class Flyout : Form
         {
             _tooltip.Dispose();
             _image?.Dispose();
+            _chartTile?.Dispose();
         }
         base.Dispose(disposing);
     }
@@ -247,7 +250,8 @@ sealed unsafe partial class Flyout : Form
     void Relayout()
     {
         _now = DateTimeOffset.Now;
-        _timelines = _devices.Select(d => d.NoLevel is null ? Timelines(d.Id) : null).ToArray();
+        // A chart for each device with a day of history.
+        _timelines = _devices.Select(d => d.NoLevel is null && Timelines(d.Id) is { } timeline && HistoryChart.Charted(timeline, _now) ? timeline : null).ToArray();
         var expanded = Index(_expanded);
         if (expanded < 0 || _timelines[expanded] is null)
         {
@@ -311,7 +315,7 @@ sealed unsafe partial class Flyout : Form
         _hovered = hovered;
         if (pointed != _pointed)
         {
-            ShowReading(pointed, e.Location);
+            ShowReading(pointed);
             changed.Add(_layout.Expanded);
         }
         Redraw([.. changed]);
@@ -347,11 +351,29 @@ sealed unsafe partial class Flyout : Form
         if (!area.Contains(point) || _plot.Width <= 0) return null;
         var start = HistoryChart.Start(timeline, _now);
         var at = start + (_now - start) * Math.Clamp((point.X - _plot.Left) / (double)_plot.Width, 0, 1);
-        return HistoryChart.Nearest(timeline, start, at);
+        // Only a reading close by, side to side: where readings are a few pixels apart, as while a device is in use,
+        // the pointer moves smoothly along them; across a stretch without any, it shows none.
+        return HistoryChart.Nearest(timeline, start, at, (_now - start) * (Scale(Snap100) / (double)_plot.Width));
     }
 
-    // Shows a reading's tooltip just above the pointer, clear of it and of the line under it, or hides it.
-    void ShowReading(Reading? reading, Point at = default)
+    /// <summary>Where a reading's dot is on a chart's plot.</summary>
+    internal static PointF Dot(Rectangle plot, DateTimeOffset start, DateTimeOffset now, Reading reading) => new(
+        plot.Left + (float)((reading.Time - start).TotalSeconds / (now - start).TotalSeconds) * plot.Width,
+        plot.Top + (float)((100 - Math.Clamp(reading.Percent, 0, 100)) / 100) * plot.Height);
+
+    /// <summary>
+    /// Where a reading's tooltip goes: centered above its dot, clear of it; below, if it would reach above a given top,
+    /// as over the device's name.
+    /// </summary>
+    internal static Point TipAt(PointF dot, Size tip, int top, int gap)
+    {
+        var x = (int)Math.Round(dot.X) - tip.Width / 2;
+        var above = (int)Math.Round(dot.Y) - gap - tip.Height;
+        return new(x, above >= top ? above : (int)Math.Round(dot.Y) + gap);
+    }
+
+    // Shows a reading's tooltip by its dot, or hides it.
+    void ShowReading(Reading? reading)
     {
         _pointed = reading;
         if (reading is not { } r || _layout.Expanded < 0)
@@ -362,9 +384,13 @@ sealed unsafe partial class Flyout : Form
         var device = _devices[_layout.Expanded];
         var before = _timelines[_layout.Expanded] is { } timeline ? HistoryChart.Before(timeline, r) : null;
         var text = HistoryChart.Describe(r, before, device.Approximate);
-        var size = TextRenderer.MeasureText(text, SystemFonts.StatusFont);
-        var padding = Scale(8);
-        _tooltip.Show(text, this, at.X - (size.Width + 2 * padding) / 2, at.Y - size.Height - 2 * padding - Scale(12));
+        // Windows' tooltip: its text, with a few pixels around it and a border.
+        var size = TextRenderer.MeasureText(text, SystemFonts.StatusFont) + new Size(Scale(3), Scale(3)) * 2;
+        var start = HistoryChart.Start(_timelines[_layout.Expanded]!, _now);
+        // Clear of the tile's top row, with the device's name and values.
+        var row = Boxes(_layout, _devices.Count, Scale).ElementAt(_layout.Expanded).Top + _layout.TileHeight;
+        var place = TipAt(Dot(_plot, start, _now, r), size, row, Scale(10));
+        _tooltip.Show(text, this, place.X, place.Y);
     }
 
     // Alt+F4 closes the card as Esc does, rather than destroying it for good.
@@ -484,14 +510,162 @@ sealed unsafe partial class Flyout : Form
 
     // The card is drawn into an image whose pixels say how much of Windows' blurred background shows through: all of it
     // around the boxes, and a little through the boxes, as in Action Center and Windows 11's flyouts.
+    // The open tile as drawn without a reading pointed at, so pointing along its chart only draws the reading's guide
+    // and dot over it, not the whole tile twice.
+    sealed record ChartTile(object Key, Bitmap Whole, Bitmap Over, Bitmap? OverWhite) : IDisposable
+    {
+        public void Dispose()
+        {
+            Whole.Dispose();
+            if (Over != Whole) Over.Dispose();
+            OverWhite?.Dispose();
+        }
+    }
+
+    ChartTile? _chartTile;
+
+    // The open tile as last put on the canvas, so a move of the pointer only changes the band its chart is in.
+    object? _chartTileShown;
+
+    /// <returns>The part of the canvas that changed.</returns>
+    Rectangle RenderChartTile(Bitmap canvas, int index, Rectangle tile, DeviceStatus device, TileState state, Chart chart, Color overlay, bool seeThrough, Fonts fonts, Style style)
+    {
+        var plain = state with { Chart = chart with { Pointed = null } };
+        var key = (index, plain, tile.Size, overlay, seeThrough, style);
+        if (_chartTile is not { } drawn || !drawn.Key.Equals(key))
+        {
+            _chartTile?.Dispose();
+            if (seeThrough)
+            {
+                var overBlack = DrawBox(device, plain, tile.Size, Color.Black, Theme.Over(overlay, Color.Black), fonts, style, System.Drawing.Text.TextRenderingHint.AntiAliasGridFit);
+                var overWhite = DrawBox(device, plain, tile.Size, Color.White, Theme.Over(overlay, Color.White), fonts, style, System.Drawing.Text.TextRenderingHint.AntiAliasGridFit);
+                var whole = new Bitmap(tile.Width, tile.Height, PixelFormat.Format32bppArgb);
+                Combine(whole, Point.Empty, overBlack, overWhite);
+                drawn = new(key, whole, overBlack, overWhite);
+            }
+            else
+            {
+                var box = DrawBox(device, plain, tile.Size, Theme.Card, Theme.Over(overlay, Theme.Card), fonts, style, System.Drawing.Text.TextRenderingHint.ClearTypeGridFit);
+                drawn = new(key, box, box, null);
+            }
+            _chartTile = drawn;
+        }
+        Copy(canvas, tile.Location, drawn.Whole);
+        // Just the band the guide and dot are in changes as the pointer moves.
+        var plot = Plot(ChartArea(new Rectangle(Point.Empty, tile.Size), Scale), fonts, Scale);
+        var band = Rectangle.Intersect(Rectangle.Inflate(plot, Scale(8), Scale(8)), new Rectangle(Point.Empty, tile.Size));
+        var changed = Equals(_chartTileShown, key) ? new Rectangle(tile.X + band.X, tile.Y + band.Y, band.Width, band.Height) : tile;
+        _chartTileShown = key;
+        if (chart.Pointed is not { } pointed) return changed;
+
+        var start = HistoryChart.Start(chart.Timeline, chart.Now);
+        Bitmap Pointed(Bitmap from)
+        {
+            var part = from.Clone(band, PixelFormat.Format24bppRgb);
+            using var g = Graphics.FromImage(part);
+            g.TranslateTransform(-band.X, -band.Y);
+            DrawPointed(g, plot, start, chart.Now, pointed, Scale, style);
+            return part;
+        }
+        var at = new Point(tile.X + band.X, tile.Y + band.Y);
+        using var over = Pointed(drawn.Over);
+        if (drawn.OverWhite is null)
+        {
+            Copy(canvas, at, over);
+            return changed;
+        }
+        using var overWhitePart = Pointed(drawn.OverWhite);
+        Combine(canvas, at, over, overWhitePart);
+        return changed;
+    }
+
+    nint _canvasBits;
+
+    // Hands the canvas to Windows, or the parts of it that changed: in its own bitmap, kept from one drawing to the
+    // next, with each pixel's color multiplied by how solid it is, as Windows wants it.
+    void Publish(Bitmap canvas, List<Rectangle> changed)
+    {
+        var whole = new Rectangle(Point.Empty, canvas.Size);
+        if (_canvas == 0 || _canvasSize != canvas.Size)
+        {
+            if (_canvas != 0) DeleteObject(_canvas);
+            var header = new BitmapInfoHeader { Size = sizeof(BitmapInfoHeader), Width = canvas.Width, Height = -canvas.Height, Planes = 1, BitCount = 32 };
+            _canvas = CreateDIBSection(0, header, 0, out _canvasBits, 0, 0);
+            if (_canvas == 0) throw new System.ComponentModel.Win32Exception();
+            _canvasSize = canvas.Size;
+            changed = [whole];
+        }
+        GdiFlush();
+        foreach (var part in changed.Select(c => Rectangle.Intersect(c, whole)).Where(c => !c.IsEmpty))
+        {
+            var source = canvas.LockBits(part, ImageLockMode.ReadOnly, PixelFormat.Format32bppArgb);
+            try
+            {
+                for (var y = 0; y < part.Height; y++)
+                {
+                    var s = (byte*)source.Scan0 + y * source.Stride;
+                    var t = (byte*)_canvasBits + ((part.Y + y) * canvas.Width + part.X) * 4;
+                    for (var x = 0; x < part.Width; x++, s += 4, t += 4)
+                    {
+                        var alpha = s[3];
+                        t[0] = (byte)((s[0] * alpha + 127) / 255);
+                        t[1] = (byte)((s[1] * alpha + 127) / 255);
+                        t[2] = (byte)((s[2] * alpha + 127) / 255);
+                        t[3] = alpha;
+                    }
+                }
+            }
+            finally
+            {
+                canvas.UnlockBits(source);
+            }
+        }
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    struct BitmapInfoHeader
+    {
+        public int Size, Width, Height;
+        public short Planes, BitCount;
+        public int Compression, SizeImage, XPelsPerMeter, YPelsPerMeter, ColorsUsed, ColorsImportant;
+    }
+
+    [LibraryImport("gdi32.dll", SetLastError = true)]
+    private static partial nint CreateDIBSection(nint dc, in BitmapInfoHeader header, uint usage, out nint bits, nint section, uint offset);
+
+    [LibraryImport("gdi32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static partial bool GdiFlush();
+
+    /// <summary>Puts an image into the canvas as it is, pixel for pixel, see-through parts included.</summary>
+    internal static void Copy(Bitmap canvas, Point at, Bitmap image)
+    {
+        var size = image.Size;
+        var source = image.LockBits(new(Point.Empty, size), ImageLockMode.ReadOnly, PixelFormat.Format32bppArgb);
+        var target = canvas.LockBits(new(at, size), ImageLockMode.WriteOnly, PixelFormat.Format32bppArgb);
+        try
+        {
+            for (var y = 0; y < size.Height; y++)
+                Buffer.MemoryCopy((byte*)source.Scan0 + y * source.Stride, (byte*)target.Scan0 + y * target.Stride, size.Width * 4, size.Width * 4);
+        }
+        finally
+        {
+            image.UnlockBits(source);
+            canvas.UnlockBits(target);
+        }
+    }
+
     // Draws the card, or just the given tiles over it as last drawn.
     void Render(Fonts fonts, Style style, int[]? only = null)
     {
         // While transparency effects are off, the background is turned off and the card drawn solid, in Windows' own
         // card colors, rather than in whatever Windows shows instead of its background then.
         var seeThrough = !Theme.HighContrast && Theme.Transparency;
+        var changed = new List<Rectangle>();
         if (only is null || _image is null || _image.Size != _layout.Size || _imageSeeThrough != seeThrough)
         {
+            changed.Add(new Rectangle(Point.Empty, _layout.Size));
+            _chartTileShown = null;
             only = null;
             _image?.Dispose();
             _image = new Bitmap(_layout.Size.Width, _layout.Size.Height, PixelFormat.Format32bppArgb);
@@ -509,6 +683,12 @@ sealed unsafe partial class Flyout : Form
             var device = i < _devices.Count ? _devices[i] : null;
             // A tile that opens lights up under the pointer, as Windows' own do.
             var overlay = state is { Hovered: true, Expandable: true } ? Theme.TileHoverOverlay : Theme.TileOverlay;
+            if (device is not null && state?.Chart is { } chart)
+            {
+                changed.Add(RenderChartTile(canvas, i, tile, device, state, chart, overlay, seeThrough, fonts, style));
+                continue;
+            }
+            changed.Add(tile);
             if (!seeThrough)
             {
                 using var box = DrawBox(device, state, tile.Size, Theme.Card, Theme.Over(overlay, Theme.Card), fonts, style, System.Drawing.Text.TextRenderingHint.ClearTypeGridFit);
@@ -522,10 +702,7 @@ sealed unsafe partial class Flyout : Form
             using var overWhite = DrawBox(device, state, tile.Size, Color.White, Theme.Over(overlay, Color.White), fonts, style, System.Drawing.Text.TextRenderingHint.AntiAliasGridFit);
             Combine(canvas, tile.Location, overBlack, overWhite);
         }
-        if (_canvas != 0) DeleteObject(_canvas);
-        // Windows wants each pixel's color already multiplied by how solid it is; this does that.
-        _canvas = canvas.GetHbitmap(Color.FromArgb(0));
-        _canvasSize = canvas.Size;
+        Publish(canvas, changed);
         Backdrop(seeThrough);
     }
 
@@ -893,19 +1070,25 @@ sealed unsafe partial class Flyout : Form
         }
         g.Clip = clip;
 
-        // The reading under the pointer: a line down to the days, and a dot on it.
-        if (chart.Pointed is { } pointed)
-        {
-            var x = X(pointed.Time);
-            var y = Y(pointed.Percent);
-            using var guide = new Pen(Color.FromArgb(0x80, Theme.Text), Math.Max(1, s));
-            g.DrawLine(guide, x, plot.Top, x, plot.Bottom);
-            var r = 4f * s;
-            using var dot = new SolidBrush(pointed.Charging ? Theme.For(Tone.Charging) : color);
-            using var edge = new Pen(style.Background, 1.5f * s);
-            g.FillEllipse(dot, x - r, y - r, 2 * r, 2 * r);
-            g.DrawEllipse(edge, x - r, y - r, 2 * r, 2 * r);
-        }
+        g.SmoothingMode = smoothing;
+        if (chart.Pointed is { } pointed) DrawPointed(g, plot, start, chart.Now, pointed, scale, style);
+    }
+
+    // The reading under the pointer: a line down to the days, and a dot on it.
+    static void DrawPointed(Graphics g, Rectangle plot, DateTimeOffset start, DateTimeOffset now, Reading pointed, Func<int, int> scale, Style style)
+    {
+        var s = scale(100) / 100f;
+        var at = Dot(plot, start, now, pointed);
+        var (x, y) = (at.X, at.Y);
+        var smoothing = g.SmoothingMode;
+        g.SmoothingMode = SmoothingMode.AntiAlias;
+        using var guide = new Pen(Color.FromArgb(0x80, Theme.Text), Math.Max(1, s));
+        g.DrawLine(guide, x, plot.Top, x, plot.Bottom);
+        var r = 4f * s;
+        using var dot = new SolidBrush(Theme.For(pointed.Charging ? Tone.Charging : Tone.Normal));
+        using var edge = new Pen(style.Background, 1.5f * s);
+        g.FillEllipse(dot, x - r, y - r, 2 * r, 2 * r);
+        g.DrawEllipse(edge, x - r, y - r, 2 * r, 2 * r);
         g.SmoothingMode = smoothing;
     }
 

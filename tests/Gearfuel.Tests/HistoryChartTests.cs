@@ -21,9 +21,36 @@ public class HistoryChartTests
         Assert.Equal(Now.AddDays(-days), HistoryChart.Start(With(60, charges), Now));
     }
 
+    [Theory]
+    [InlineData(2, 2)] // known for two days: those two days, not an empty week
+    [InlineData(0.5, 1)] // at least a day
+    [InlineData(6.9, 6.9)]
+    public void Start_IsTheFirstReading_ForADeviceKnownLessThanAWeek(double knownDays, double days) =>
+        Assert.Equal(Now.AddDays(-days), HistoryChart.Start(With(knownDays), Now));
+
+    [Theory]
+    [InlineData(0.9, false)]
+    [InlineData(1, true)]
+    [InlineData(30, true)]
+    public void ADevice_GetsAChart_OnceKnownForADay(double knownDays, bool charted)
+    {
+        Assert.Equal(charted, HistoryChart.Charted(With(knownDays), Now));
+        Assert.False(HistoryChart.Charted(null, Now));
+    }
+
     [Fact]
-    public void Start_IsAWeekBack_ForADeviceJustFound() =>
-        Assert.Equal(Now.AddDays(-7), HistoryChart.Start(With(2), Now));
+    public void ThePointer_ShowsTheNearestReading_OnlyIfItsNear()
+    {
+        var timeline = new Timeline([new Reading(Now.AddDays(-3), 80, false), new Reading(Now.AddDays(-2), 70, false)], []);
+        var start = Now.AddDays(-7);
+        var within = TimeSpan.FromHours(2);
+
+        Assert.Equal(70, HistoryChart.Nearest(timeline, start, Now.AddDays(-2).AddHours(1), within)?.Percent);
+        Assert.Equal(80, HistoryChart.Nearest(timeline, start, Now.AddDays(-3).AddHours(-2), within)?.Percent);
+        // Before the device was found, and after it was last seen, nothing.
+        Assert.Null(HistoryChart.Nearest(timeline, start, Now.AddDays(-6), within));
+        Assert.Null(HistoryChart.Nearest(timeline, start, Now, within));
+    }
 
     [Fact]
     public void Lines_AreDashedWhereTheDeviceWasntSeen_AndGreenWhileCharging()

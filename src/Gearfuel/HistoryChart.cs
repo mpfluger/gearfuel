@@ -7,6 +7,8 @@ static class HistoryChart
 {
     // A week, so the chart says which day something happened; a month at most, so a step still shows.
     static readonly TimeSpan Shortest = TimeSpan.FromDays(7), Longest = TimeSpan.FromDays(30);
+    // A device gets a chart once Gearfuel has known it this long: less is a line too short to say anything.
+    static readonly TimeSpan Least = TimeSpan.FromDays(1);
     // Readings further apart than Gearfuel reads mean the device wasn't watched in between.
     static readonly TimeSpan Watched = TimeSpan.FromMinutes(3);
     // Back at the level it fell asleep at, give or take a wobble, it held while asleep, as devices do.
@@ -14,12 +16,19 @@ static class HistoryChart
 
     internal enum Kind { Use, Charging, Unwatched }
 
+    /// <summary>Whether a device has history enough for a chart: a day of it.</summary>
+    public static bool Charted(Timeline? timeline, DateTimeOffset now) =>
+        timeline is { Readings.Count: > 0 } && now - timeline.Readings[0].Time >= Least;
+
     /// <summary>
     /// Where the chart starts: at the charge before the last, so it shows a whole charge's use and the current one; at
-    /// least a week back, and at most a month. Without two charges, as far back as there's history, within those.
+    /// least a week back, and at most a month. Without two charges, as far back as there's history, within those. For a
+    /// device known for less than a week, all its history, so it isn't squeezed into a corner of an empty week.
     /// </summary>
     public static DateTimeOffset Start(Timeline timeline, DateTimeOffset now)
     {
+        var first = timeline.Readings.Count > 0 ? timeline.Readings[0].Time : now;
+        if (first > now - Shortest) return first < now - Least ? first : now - Least;
         var starts = ChargeStarts(timeline);
         var from = starts.Count >= 2 ? starts[^2] : timeline.Readings.Count > 0 ? timeline.Readings[0].Time : now;
         var start = from < now - Shortest ? from : now - Shortest;
@@ -67,9 +76,15 @@ static class HistoryChart
     /// <summary>The readings shown from a time on.</summary>
     public static List<Reading> Shown(Timeline timeline, DateTimeOffset start) => timeline.Readings.Where(r => r.Time >= start).ToList();
 
-    /// <summary>The reading nearest a time, of those shown.</summary>
-    public static Reading? Nearest(Timeline timeline, DateTimeOffset start, DateTimeOffset time) =>
-        Shown(timeline, start) is { Count: > 0 } shown ? shown.MinBy(r => Math.Abs((r.Time - time).Ticks)) : null;
+    /// <summary>
+    /// The reading nearest a time, of those shown, if it's within a given time of it: where there are no readings, as
+    /// before a device was found or over a long sleep, there's none to show.
+    /// </summary>
+    public static Reading? Nearest(Timeline timeline, DateTimeOffset start, DateTimeOffset time, TimeSpan within) =>
+        Shown(timeline, start) is { Count: > 0 } shown && shown.MinBy(r => (r.Time - time).Duration()) is var nearest
+            && (nearest.Time - time).Duration() <= within
+            ? nearest
+            : null;
 
     /// <summary>
     /// Each day's name, under the middle of what shows of it: weekdays for up to a week and a day, dates beyond. Only
