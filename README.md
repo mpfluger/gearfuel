@@ -41,7 +41,7 @@ Tested with a Razer DeathAdder V3 HyperSpeed and a Logitech PRO X TKL on their r
 - Hover over the icon for each device's battery and time left, in the card's order, without opening the card.
 - Click the icon again, click elsewhere or press Esc to close the card; right-click the icon for the menu. With the keyboard, press Win+B, move to the icon with the arrow keys, and press Enter for the card or the menu key for the menu, where typing an item's first letter picks it. Starting Gearfuel again, e.g. from the Start menu, opens the card too. Tab and the arrow keys move between devices on the card, and Enter opens or closes one's chart. Screen readers read every device on the card as it opens, each device as you move to it, and what its chart shows, and in high contrast the card and menu take the theme's colors.
 
-Everything runs locally. The only network access is a daily check for updates on GitHub.
+Everything runs locally. The only network access is a daily check for updates on GitHub, first five minutes after Gearfuel starts, so it adds nothing to Windows starting up.
 
 ## Build from source
 
