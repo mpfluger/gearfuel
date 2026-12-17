@@ -39,17 +39,38 @@ public class HistoryChartTests
     }
 
     [Fact]
-    public void ThePointer_ShowsTheNearestReading_OnlyIfItsNear()
+    public void ThePointer_FollowsTheLine_AndTakesAReadingNearIt()
     {
         var timeline = new Timeline([new Reading(Now.AddDays(-3), 80, false), new Reading(Now.AddDays(-2), 70, false)], []);
         var start = Now.AddDays(-7);
-        var within = TimeSpan.FromHours(2);
+        var snap = TimeSpan.FromHours(2);
 
-        Assert.Equal(70, HistoryChart.Nearest(timeline, start, Now.AddDays(-2).AddHours(1), within)?.Percent);
-        Assert.Equal(80, HistoryChart.Nearest(timeline, start, Now.AddDays(-3).AddHours(-2), within)?.Percent);
-        // Before the device was found, and after it was last seen, nothing.
-        Assert.Null(HistoryChart.Nearest(timeline, start, Now.AddDays(-6), within));
-        Assert.Null(HistoryChart.Nearest(timeline, start, Now, within));
+        // A reading near the pointer, side to side, with its own time and level.
+        var reading = HistoryChart.At(timeline, start, Now, Now.AddDays(-2).AddHours(1), snap);
+        Assert.Equal((Now.AddDays(-2), 70.0, true), (reading?.At.Time, reading?.At.Percent, reading?.IsReading));
+        // Between readings, the line's level where the pointer is.
+        var between = HistoryChart.At(timeline, start, Now, Now.AddDays(-2.5), snap);
+        Assert.Equal((Now.AddDays(-2.5), 75.0, HistoryChart.Kind.Use, false), (between?.At.Time, between?.At.Percent, between?.Kind, between?.IsReading));
+        // Since it was last seen, the level it was last seen at, not known to hold.
+        var since = HistoryChart.At(timeline, start, Now, Now.AddDays(-1), snap);
+        Assert.Equal((70.0, HistoryChart.Kind.Unwatched), (since?.At.Percent, since?.Kind));
+        // Before the device was found, there's no line.
+        Assert.Null(HistoryChart.At(timeline, start, Now, Now.AddDays(-6), snap));
+    }
+
+    [Fact]
+    public void Describe_BetweenReadings_SaysTheLinesLevel_OrThatTheDeviceWasntSeen()
+    {
+        var at = new DateTimeOffset(new DateTime(2026, 12, 12, 15, 22, 0, DateTimeKind.Local));
+        string T(DateTimeOffset t) => t.ToString("t", CultureInfo.CurrentCulture);
+        var (before, after) = (new Reading(at.AddHours(-9), 40, false), new Reading(at.AddHours(9), 20, false));
+
+        Assert.Equal($"Sat, Dec 12, {T(at)} · 30%", HistoryChart.Describe(new(new Reading(at, 30.2, false), HistoryChart.Kind.Use, before, after), approximate: false));
+        Assert.Equal($"Sat, Dec 12, {T(at)} · ~60%\nCharging", HistoryChart.Describe(new(new Reading(at, 60, true), HistoryChart.Kind.Charging, before, after), approximate: true));
+        Assert.Equal($"Sat, Dec 12, {T(at)}\nNot seen, 40% to 90%", HistoryChart.Describe(new(new Reading(at, 65, false), HistoryChart.Kind.Unwatched, before, after with { Percent = 90, AfterGap = true }), false));
+        Assert.Equal($"Sat, Dec 12, {T(at)}\nLast seen Sat {T(before.Time)} · 40%", HistoryChart.Describe(new(new Reading(at, 40, false), HistoryChart.Kind.Unwatched, before, before with { Time = at.AddHours(9) }), false));
+        // A reading itself, as before.
+        Assert.EndsWith("\nFirst reading", HistoryChart.Describe(new(before, HistoryChart.Kind.Use, null, null), false));
     }
 
     [Fact]

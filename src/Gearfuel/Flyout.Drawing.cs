@@ -37,7 +37,7 @@ sealed partial class Flyout
     internal sealed record TileState(bool Hovered = false, bool Focused = false, bool Expandable = false, Chart? Chart = null);
 
     /// <summary>A device's chart: its history until now, and the reading under the pointer.</summary>
-    internal sealed record Chart(Timeline Timeline, DateTimeOffset Now, Reading? Pointed = null);
+    internal sealed record Chart(Timeline Timeline, DateTimeOffset Now, HistoryChart.OnLine? Pointed = null);
 
     /// <summary>What a box's text is drawn in.</summary>
     internal enum Kind { Name, Value, Label }
@@ -361,18 +361,23 @@ sealed partial class Flyout
         if (chart.Pointed is { } pointed) DrawPointed(g, plot, start, chart.Now, pointed, scale, style);
     }
 
-    // The reading under the pointer: a line down to the days, and a dot on it.
-    static void DrawPointed(Graphics g, Rectangle plot, DateTimeOffset start, DateTimeOffset now, Reading pointed, Func<int, int> scale, Style style)
+    // Where the pointer is on the line: a line down to the days, and a dot on it, gray where the device wasn't seen.
+    static void DrawPointed(Graphics g, Rectangle plot, DateTimeOffset start, DateTimeOffset now, HistoryChart.OnLine pointed, Func<int, int> scale, Style style)
     {
         var s = scale(100) / 100f;
-        var at = Dot(plot, start, now, pointed);
+        var at = Dot(plot, start, now, pointed.At);
         var (x, y) = (at.X, at.Y);
         var smoothing = g.SmoothingMode;
         g.SmoothingMode = SmoothingMode.AntiAlias;
         using var guide = new Pen(Color.FromArgb(0x80, Theme.Text), Math.Max(1, s));
         g.DrawLine(guide, x, plot.Top, x, plot.Bottom);
         var r = 4f * s;
-        using var dot = new SolidBrush(Theme.For(pointed.Charging ? Tone.Charging : Tone.Normal));
+        using var dot = new SolidBrush(pointed.Kind switch
+        {
+            HistoryChart.Kind.Charging => Theme.For(Tone.Charging),
+            HistoryChart.Kind.Unwatched => Theme.SecondaryText,
+            _ => Theme.For(Tone.Normal),
+        });
         using var edge = new Pen(style.Background, 1.5f * s);
         g.FillEllipse(dot, x - r, y - r, 2 * r, 2 * r);
         g.DrawEllipse(edge, x - r, y - r, 2 * r, 2 * r);

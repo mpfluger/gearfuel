@@ -84,6 +84,8 @@ sealed unsafe partial class TrayIcon : NativeWindow, IDisposable
     public void ShowNotification(string title, string text)
     {
         if (!_shown) return;
+        // Without text Windows takes the notification away rather than showing it, so a title alone goes as its text.
+        if (text.Length == 0) (title, text) = ("", title);
         var data = Data(NifInfo);
         Copy(text, data.Info, 256);
         Copy(title, data.InfoTitle, 64);

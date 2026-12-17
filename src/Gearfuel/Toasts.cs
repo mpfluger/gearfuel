@@ -16,7 +16,7 @@ static unsafe partial class Toasts
     /// <summary>A banner that goes away by itself, then waits in the notification center, with Windows' default sound.</summary>
     public static string Banner(string title, string text, bool reminderSound = false) => $"""
         <toast>
-          <visual><binding template="ToastGeneric"><text>{Escape(title)}</text><text>{Escape(text)}</text></binding></visual>
+          <visual><binding template="ToastGeneric">{Lines(title, text)}</binding></visual>
           {(reminderSound ? """<audio src="ms-winsoundevent:Notification.Reminder"/>""" : "")}
         </toast>
         """;
@@ -27,7 +27,7 @@ static unsafe partial class Toasts
     /// </summary>
     public static string Reminder(string title, string text) => $"""
         <toast scenario="reminder">
-          <visual><binding template="ToastGeneric"><text>{Escape(title)}</text><text>{Escape(text)}</text></binding></visual>
+          <visual><binding template="ToastGeneric">{Lines(title, text)}</binding></visual>
           <actions>
             <input id="snoozeTime" type="selection" defaultInput="15">
               <selection id="5" content="5 minutes"/>
@@ -39,6 +39,10 @@ static unsafe partial class Toasts
           </actions>
         </toast>
         """;
+
+    // A notification's lines: the title, then its text, if any; an empty line would show as a blank one.
+    static string Lines(string title, string text) =>
+        $"<text>{Escape(title)}</text>" + (text.Length > 0 ? $"<text>{Escape(text)}</text>" : "");
 
     static string Escape(string text) => SecurityElement.Escape(text);
 

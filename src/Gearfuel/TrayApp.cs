@@ -20,13 +20,7 @@ sealed class TrayApp : ApplicationContext
     readonly Flyout _card = new();
     readonly DeviceWatcher _deviceWatcher = new();
     readonly TrayMenu _menu = new();
-    ChargeReminders _reminders = new();
-
-    /// <summary>Restarted after an update: devices that are low were reminded about before it.</summary>
-    public bool Updated
-    {
-        init { if (value) _reminders = new() { QuietUntil = DateTimeOffset.Now.AddMinutes(5) }; }
-    }
+    readonly ChargeReminders _reminders = new(ChargeReminders.DefaultPath);
     readonly EventWaitHandle _openCard = new(false, EventResetMode.AutoReset, OpenCardEvent);
     readonly RegisteredWaitHandle _openCardWait;
     Settings _settings = Settings.Load(Settings.DefaultPath);

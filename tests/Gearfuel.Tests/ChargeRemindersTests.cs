@@ -100,8 +100,16 @@ public class ChargeRemindersTests
     {
         _reminders.Update([Pad(95, charging: true)]);
 
-        Assert.Equal("DualShock 4 is charged", Assert.Single(_reminders.Update([Pad(100, charging: true)])).Title);
+        var reminder = Assert.Single(_reminders.Update([Pad(100, charging: true)]));
+        Assert.Equal(("DualShock 4 is fully charged", ""), (reminder.Title, reminder.Text));
         Assert.Empty(_reminders.Update([Pad(100, charging: true)]));
+    }
+
+    [Fact]
+    public void AReminderWithoutText_IsOneLine_NotABlankSecondOne()
+    {
+        Assert.Single(System.Xml.Linq.XDocument.Parse(Toasts.Banner("DualShock 4 is fully charged", "")).Descendants("text"));
+        Assert.Equal(2, System.Xml.Linq.XDocument.Parse(Toasts.Banner("DualShock 4 is running low", "15% left.")).Descendants("text").Count());
     }
 
     [Fact]
@@ -110,7 +118,7 @@ public class ChargeRemindersTests
         // From the controller's own reports: charging at level 9, then full (level 11) on the cable.
         _reminders.Update([DualShock4(0x19)]);
 
-        Assert.Equal("DualShock 4 is charged", Assert.Single(_reminders.Update([DualShock4(0x1B)])).Title);
+        Assert.Equal("DualShock 4 is fully charged", Assert.Single(_reminders.Update([DualShock4(0x1B)])).Title);
 
         static DeviceStatus DualShock4(byte status)
         {
@@ -139,16 +147,38 @@ public class ChargeRemindersTests
         Assert.Single(_reminders.Update([Pad(15)]));
     }
 
-    static readonly DateTimeOffset Evening = new(2026, 12, 13, 19, 0, 0, TimeSpan.Zero);
+    [Fact]
+    public void StartedAgain_DevicesAlreadyRemindedOf_AreNotRemindedOfAgain_ButStillAsTheyGetNearlyEmpty()
+    {
+        var path = Path.Combine(Path.GetTempPath(), $"gearfuel-reminders-{Guid.NewGuid()}.json");
+        try
+        {
+            Assert.Single(new ChargeReminders(path).Update([Pad(15), Pad(80, charging: true, id: "pad2")]));
+
+            var again = new ChargeReminders(path);
+            Assert.Empty(again.Update([Pad(15), Pad(90, charging: true, id: "pad2")]));
+            Assert.Equal(["Charge your DualShock 4 now", "DualShock 4 is fully charged"], again.Update([Pad(9), Pad(100, charging: true, id: "pad2")]).Select(r => r.Title));
+            Assert.Empty(new ChargeReminders(path).Update([Pad(8), Pad(100, charging: true, id: "pad2")]));
+        }
+        finally
+        {
+            File.Delete(path);
+        }
+    }
 
     [Fact]
-    public void AfterAnUpdate_DevicesAlreadyLow_AreNotRemindedOfAgain_ButStillAsTheyGetNearlyEmpty()
+    public void WhatWasRemindedOf_CantBeRead_RemindsAsIfNew()
     {
-        var reminders = new ChargeReminders { QuietUntil = Evening.AddMinutes(5) };
-
-        Assert.Empty(reminders.Update([Pad(15)], Evening));
-        Assert.Empty(reminders.Update([Pad(15)], Evening.AddMinutes(10)));
-        Assert.True(Assert.Single(reminders.Update([Pad(9)], Evening.AddMinutes(30))).Urgent);
+        var path = Path.Combine(Path.GetTempPath(), $"gearfuel-reminders-{Guid.NewGuid()}.json");
+        try
+        {
+            File.WriteAllText(path, "{ cut off");
+            Assert.Single(new ChargeReminders(path).Update([Pad(15)]));
+        }
+        finally
+        {
+            File.Delete(path);
+        }
     }
 
     [Fact]

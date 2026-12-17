@@ -20,7 +20,7 @@ sealed partial class Flyout : Form
     // Focus shows once the keyboard is used, as in Windows, not after a click.
     bool _keyboard;
     Rectangle _plot;
-    Reading? _pointed;
+    HistoryChart.OnLine? _pointed;
     readonly ToolTip _tooltip = new();
     long _openedAt;
 
@@ -266,17 +266,16 @@ sealed partial class Flyout : Form
         Expand(_devices[index].Id);
     }
 
-    // The reading nearest the pointer, over the open chart.
-    Reading? PointedAt(Point point)
+    // Where the pointer is on the open chart's line, side to side.
+    HistoryChart.OnLine? PointedAt(Point point)
     {
         if (_layout.Expanded < 0 || _timelines[_layout.Expanded] is not { } timeline) return null;
         var area = Rectangle.FromLTRB(_plot.Left - Scale(6), _plot.Top - Scale(6), _plot.Right + Scale(6), _plot.Bottom + Scale(6));
         if (!area.Contains(point) || _plot.Width <= 0) return null;
         var start = HistoryChart.Start(timeline, _now);
         var at = start + (_now - start) * Math.Clamp((point.X - _plot.Left) / (double)_plot.Width, 0, 1);
-        // Only a reading close by, side to side: where readings are a few pixels apart, as while a device is in use,
-        // the pointer moves smoothly along them; across a stretch without any, it shows none.
-        return HistoryChart.Nearest(timeline, start, at, (_now - start) * (Scale(Snap100) / (double)_plot.Width));
+        // A reading close by, side to side, so its own time and level can be had; otherwise the line where the pointer is.
+        return HistoryChart.At(timeline, start, _now, at, (_now - start) * (Scale(Snap100) / (double)_plot.Width));
     }
 
     /// <summary>
@@ -291,23 +290,22 @@ sealed partial class Flyout : Form
     }
 
     // Shows a reading's tooltip by its dot, or hides it.
-    void ShowReading(Reading? reading)
+    void ShowReading(HistoryChart.OnLine? pointed)
     {
-        _pointed = reading;
-        if (reading is not { } r || _layout.Expanded < 0)
+        _pointed = pointed;
+        if (pointed is not { } p || _layout.Expanded < 0)
         {
             _tooltip.Hide(this);
             return;
         }
         var device = _devices[_layout.Expanded];
-        var before = _timelines[_layout.Expanded] is { } timeline ? HistoryChart.Before(timeline, r) : null;
-        var text = HistoryChart.Describe(r, before, device.Approximate);
+        var text = HistoryChart.Describe(p, device.Approximate);
         // Windows' tooltip: its text, with a few pixels around it and a border.
         var size = TextRenderer.MeasureText(text, SystemFonts.StatusFont) + new Size(Scale(3), Scale(3)) * 2;
         var start = HistoryChart.Start(_timelines[_layout.Expanded]!, _now);
         // Clear of the tile's top row, with the device's name and values.
         var row = Boxes(_layout, _devices.Count, Scale).ElementAt(_layout.Expanded).Top + _layout.TileHeight;
-        var place = TipAt(Dot(_plot, start, _now, r), size, row, Scale(10));
+        var place = TipAt(Dot(_plot, start, _now, p.At), size, row, Scale(10));
         _tooltip.Show(text, this, place.X, place.Y);
     }
 

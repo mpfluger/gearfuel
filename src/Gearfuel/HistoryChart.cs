@@ -16,6 +16,15 @@ static class HistoryChart
 
     internal enum Kind { Use, Charging, Unwatched }
 
+    /// <summary>
+    /// Where the pointer is on the line: a reading, with the one before it, if any; or a time between two, with the
+    /// level the line has there.
+    /// </summary>
+    internal readonly record struct OnLine(Reading At, Kind Kind, Reading? From, Reading? To)
+    {
+        public bool IsReading => To is null;
+    }
+
     /// <summary>Whether a device has history enough for a chart: a day of it.</summary>
     public static bool Charted(Timeline? timeline, DateTimeOffset now) =>
         timeline is { Readings.Count: > 0 } && now - timeline.Readings[0].Time >= Least;
@@ -77,14 +86,23 @@ static class HistoryChart
     public static List<Reading> Shown(Timeline timeline, DateTimeOffset start) => timeline.Readings.Where(r => r.Time >= start).ToList();
 
     /// <summary>
-    /// The reading nearest a time, of those shown, if it's within a given time of it: where there are no readings, as
-    /// before a device was found or over a long sleep, there's none to show.
+    /// The line where a time is: the reading nearest it, if one is within a given time of it, so a reading's own time
+    /// and level can be had; otherwise the line between two readings, as over a long stretch the level held, or one
+    /// the device wasn't seen. Before the device was found there's no line, and nothing.
     /// </summary>
-    public static Reading? Nearest(Timeline timeline, DateTimeOffset start, DateTimeOffset time, TimeSpan within) =>
-        Shown(timeline, start) is { Count: > 0 } shown && shown.MinBy(r => (r.Time - time).Duration()) is var nearest
-            && (nearest.Time - time).Duration() <= within
-            ? nearest
-            : null;
+    public static OnLine? At(Timeline timeline, DateTimeOffset start, DateTimeOffset now, DateTimeOffset time, TimeSpan snap)
+    {
+        if (Shown(timeline, start) is { Count: > 0 } shown && shown.MinBy(r => (r.Time - time).Duration()) is var nearest
+            && (nearest.Time - time).Duration() <= snap)
+            return new(nearest, nearest.Charging ? Kind.Charging : Kind.Use, Before(timeline, nearest), null);
+        foreach (var (from, to, kind) in Lines(timeline, start, now))
+        {
+            if (time < from.Time || time > to.Time) continue;
+            var along = to.Time > from.Time ? (time - from.Time) / (to.Time - from.Time) : 1;
+            return new(new Reading(time, from.Percent + (to.Percent - from.Percent) * along, kind == Kind.Charging), kind, from, to);
+        }
+        return null;
+    }
 
     /// <summary>
     /// Each day's name, under the middle of what shows of it: weekdays for up to a week and a day, dates beyond. Only
@@ -117,12 +135,37 @@ static class HistoryChart
     /// <param name="before">The reading before it; none for the first.</param>
     public static string Describe(Reading reading, Reading? before, bool approximate)
     {
-        var time = reading.Time.ToLocalTime();
-        var text = $"{time.ToString("ddd, MMM d", CultureInfo.InvariantCulture)}, {time.ToString("t", CultureInfo.CurrentCulture)} · {(approximate ? "~" : "")}{Math.Round(reading.Percent)}%";
+        var text = $"{When(reading.Time)} · {(approximate ? "~" : "")}{Math.Round(reading.Percent)}%";
         if (reading.Charging) text += "\nCharging";
         else if (before is null) text += "\nFirst reading";
         else if (Changed(before.Value, reading)) text += reading.Percent > before.Value.Percent ? "\nCharged while away" : "\nUsed while away";
         return text;
+    }
+
+    /// <summary>
+    /// A point on the line as its tooltip says it: a reading as <see cref="Describe(Reading, Reading?, bool)"/> does;
+    /// between readings, the time and the line's level there; where the device wasn't seen, the levels either side,
+    /// or since when it hasn't been.
+    /// </summary>
+    public static string Describe(OnLine point, bool approximate)
+    {
+        if (point is not { From: { } before, To: { } after }) return Describe(point.At, point.From, approximate);
+        var when = When(point.At.Time);
+        string Level(double percent) => $"{(approximate ? "~" : "")}{Math.Round(percent)}%";
+        if (point.Kind != Kind.Unwatched) return $"{when} · {Level(point.At.Percent)}{(point.Kind == Kind.Charging ? "\nCharging" : "")}";
+        // Since it was last seen: the line holds its last level up to now.
+        if (after.Time > before.Time && after == (before with { Time = after.Time }))
+        {
+            var seen = before.Time.ToLocalTime();
+            return $"{when}\nLast seen {seen.ToString("ddd", CultureInfo.InvariantCulture)} {seen.ToString("t", CultureInfo.CurrentCulture)} · {Level(before.Percent)}";
+        }
+        return $"{when}\nNot seen, {Level(before.Percent)} to {Level(after.Percent)}";
+    }
+
+    static string When(DateTimeOffset time)
+    {
+        var local = time.ToLocalTime();
+        return $"{local.ToString("ddd, MMM d", CultureInfo.InvariantCulture)}, {local.ToString("t", CultureInfo.CurrentCulture)}";
     }
 
     /// <summary>The reading before one, if any.</summary>
