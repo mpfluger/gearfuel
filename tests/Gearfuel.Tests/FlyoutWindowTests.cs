@@ -71,7 +71,7 @@ public class FlyoutWindowTests
         // UI Automation, as Narrator reads.
         var (type, items, open) = WhilePumping(() =>
         {
-            var root = AutomationElement.FromHandle(card.Handle);
+            var root = Answered(() => AutomationElement.FromHandle(card.Handle));
             var tiles = root.FindAll(TreeScope.Children, Condition.TrueCondition).Cast<AutomationElement>().ToList();
             var read = tiles.Select(t => (t.Current.Name, t.Current.ControlType, t.Current.AutomationId, Opens: t.TryGetCurrentPattern(ExpandCollapsePattern.Pattern, out _))).ToList();
             ((ExpandCollapsePattern)tiles[1].GetCurrentPattern(ExpandCollapsePattern.Pattern)).Expand();
@@ -123,6 +123,23 @@ public class FlyoutWindowTests
         thread.Start();
         thread.Join();
         if (failed is not null) System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(failed).Throw();
+    }
+
+    // UI Automation can fail to reach a window it has only just been asked about, as on GitHub's test machines; asked
+    // again a moment later, it answers.
+    static T Answered<T>(Func<T> ask)
+    {
+        for (var attempt = 1; ; attempt++)
+        {
+            try
+            {
+                return ask();
+            }
+            catch (COMException) when (attempt < 5)
+            {
+                Thread.Sleep(200);
+            }
+        }
     }
 
     // Screen readers ask from outside the window's thread, and wait on it to answer.
